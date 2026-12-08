@@ -41,12 +41,8 @@ import java.time.OffsetDateTime
 import java.util.UUID
 import kotlin.test.assertEquals
 
-/**
- * National's sync controls (stage 2 package 4): the syncing tools' switches, held removals, dead letters, the queue's
- * sync tasks, and a chapter's sync status. From the full portal's `NationalTests`, on the Slack fake instead of Notion.
- */
 @Import(TestcontainersConfiguration::class, FakeTools::class)
-@SpringBootTest(properties = ["portal.sync.on-request=false"]) // the tests run the engine themselves
+@SpringBootTest(properties = ["portal.sync.on-request=false"])
 @AutoConfigureMockMvc
 class NationalSyncTests(
 	@Autowired private val mvc: MockMvc,
@@ -94,7 +90,6 @@ class NationalSyncTests(
 		dsl.insertInto(PERSON).set(PERSON.FIRST_NAME, "Nora").set(PERSON.LAST_NAME, "National").set(PERSON.STATUS, "active").set(PERSON.ORG_EMAIL, "nora@hack4impact.org")
 			.returningResult(PERSON.ID).fetchSingle().value1()!!.also { dsl.insertInto(NATIONAL_ADMIN).set(NATIONAL_ADMIN.PERSON_ID, it).execute() }
 		slack.failure = null; slack.failWrites = null; slack.writes.clear(); slack.resources = emptyMap(); slack.accounts = emptyList()
-		// Ada on a live project with a portal-made channel.
 		dsl.insertInto(TOOL_ACCOUNT).set(TOOL_ACCOUNT.PERSON_ID, ada).set(TOOL_ACCOUNT.TOOL, "slack").set(TOOL_ACCOUNT.EXTERNAL_ID, "U-ada").execute()
 		slack.accounts = listOf(ToolAccount("U-ada", "ada", "ada@hack4impact.org", null, AccountState.ACTIVE))
 		val project = dsl.insertInto(PROJECT).set(PROJECT.CHAPTER_ID, umd).set(PROJECT.NAME, "RISE").set(PROJECT.SLUG, "rise").set(PROJECT.STATUS, "active")
@@ -109,20 +104,18 @@ class NationalSyncTests(
 	fun `held removals go ahead once national confirms them`() {
 		dsl.update(TOOL_SETTING).set(TOOL_SETTING.DRY_RUN, false).set(TOOL_SETTING.MAX_REMOVALS, 0).where(TOOL_SETTING.TOOL.eq("slack")).execute()
 		slackRun()
-		// A removal nobody asked for (a lead's own isn't held, decision 178): Ada stopped being a member.
 		dsl.update(PERSON).set(PERSON.STATUS, "removed").where(PERSON.ID.eq(ada)).execute()
 
 		val seen = slackRun()
 		assertEquals("paused", seen.status)
-		val held = slackRun() // a later run rewrites the task
+		val held = slackRun()
 		val confirm = openTasks("confirm_removals").single()
-		// Only the run the page showed can be confirmed (second review L4).
 		call("POST", "/api/national/queue/${confirm.id}", """{"action":"done","runId":"${seen.runId}"}""").andExpect { status { isConflict() } }
 		call("POST", "/api/national/queue/${confirm.id}", """{"action":"done"}""").andExpect { status { isConflict() } }
 		val requested = { dsl.fetchCount(dsl.selectFrom("portal.event_publication").where("serialized_event LIKE '%SLACK%'")) }
 		val before = requested()
 		call("POST", "/api/national/queue/${confirm.id}", """{"action":"done","runId":"${held.runId}"}""").andExpect { status { isOk() } }
-		assertEquals(before + 1, requested()) // confirming asks for a Slack run (review M9); the test makes it below
+		assertEquals(before + 1, requested())
 		slack.writes.clear()
 		val confirmed = slackRun()
 		assertEquals("completed", confirmed.status)
@@ -134,10 +127,10 @@ class NationalSyncTests(
 		call("GET", "/api/national/tools", as_ = "lena@hack4impact.org").andExpect { status { isForbidden() } }
 		call("GET", "/api/national/tools").andExpect {
 			status { isOk() }
-			jsonPath("$.length()") { value(4) } // slack, google, github, vaultwarden: no Documenso or Notion
+			jsonPath("$.length()") { value(4) }
 			jsonPath("$[0].tool") { value("slack") }
 			jsonPath("$[3].tool") { value("vaultwarden") }
-			jsonPath("$[?(@.tool == 'slack')].writable") { value(true) } // the fake has writes
+			jsonPath("$[?(@.tool == 'slack')].writable") { value(true) }
 			jsonPath("$[?(@.tool == 'google')].writable") { value(false) }
 		}
 		call("PUT", "/api/national/tools/documenso", """{"enabled":true,"dryRun":false}""").andExpect { status { isNotFound() } }

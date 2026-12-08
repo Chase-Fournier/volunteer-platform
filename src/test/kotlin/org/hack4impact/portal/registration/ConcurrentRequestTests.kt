@@ -43,11 +43,6 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/**
- * The same thing asked for twice at the same moment (a double click, two leads on one page, a link opened in two
- * tabs): it happens once, the other request is told so, and nothing is made twice. Each case runs [ROUNDS] times,
- * since two requests only sometimes overlap where it matters.
- */
 @Import(TestcontainersConfiguration::class, RegistrationFakes::class)
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -69,7 +64,7 @@ class ConcurrentRequestTests(
 			registry.add("portal.github-oauth.client-secret") { "secret" }
 			registry.add("portal.github-oauth.web-url") { RegistrationFakes.server.baseUrl() }
 			registry.add("portal.github-oauth.api-url") { RegistrationFakes.server.baseUrl() }
-			registry.add("portal.sync.on-request") { "false" } // no background syncs to overlap the next test's clean-up
+			registry.add("portal.sync.on-request") { "false" }
 		}
 	}
 
@@ -89,7 +84,6 @@ class ConcurrentRequestTests(
 		(if (method == "PUT") mvc.put(path) { setup() } else mvc.post(path) { setup() }).andReturn().response
 	}
 
-	/** Runs the calls at the same moment and returns their statuses, lowest first. */
 	private fun race(vararg calls: () -> Int): List<Int> {
 		val start = CyclicBarrier(calls.size)
 		val pool = Executors.newFixedThreadPool(calls.size)
@@ -109,9 +103,7 @@ class ConcurrentRequestTests(
 		return id
 	}
 
-	/** GitHub sign-in through the fake, then the form filled in: everything but sending it. */
 	private fun filledIn(cookie: Cookie, first: String, n: Int): Cookie {
-		// The Google account this applicant will get: its own ID, as Google's are.
 		server.stubFor(post(urlEqualTo("/admin/directory/v1/users")).willReturn(aResponse().withHeader("Content-Type", "application/json").withBody("""{"id":"g-$first"}""")))
 		server.stubFor(post(urlEqualTo("/login/oauth/access_token")).willReturn(aResponse().withHeader("Content-Type", "application/json").withBody("""{"access_token":"gho_$n"}""")))
 		server.stubFor(get(urlEqualTo("/user")).willReturn(aResponse().withHeader("Content-Type", "application/json").withBody("""{"id":${9000 + n},"login":"gh-$n"}""")))
@@ -122,7 +114,6 @@ class ConcurrentRequestTests(
 		return cookie
 	}
 
-	/** A new applicant with a verified school address and a complete form. */
 	private fun applicant(first: String, n: Int): Cookie {
 		val email = "${first.lowercase()}$n@umd.edu"
 		assertEquals(202, send("/api/apply/chapters/umd/code", """{"email":"$email"}""").status)
@@ -181,7 +172,6 @@ class ConcurrentRequestTests(
 			assertEquals(1, statuses.count { it in 200..299 }, "round $n: exactly one decision goes through, got $statuses")
 			assertEquals(409, statuses.last(), "round $n: the other is told it was already decided")
 			val status = registration(first).single().status
-			// Whichever won, the person and the registration agree.
 			assertEquals(if (status == "approved") 1 else 0, people(first), "round $n: the application is $status")
 			assertTrue(status in setOf("approved", "declined"), "round $n: the application is $status")
 		}

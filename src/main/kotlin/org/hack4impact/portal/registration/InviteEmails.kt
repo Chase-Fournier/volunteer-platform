@@ -14,18 +14,10 @@ import org.springframework.transaction.annotation.Propagation
 import java.time.OffsetDateTime
 import java.util.UUID
 
-/** Roster invites a lead just uploaded; emailed after the upload commits. */
 data class RosterInvited(val invites: List<UUID>)
 
-/** Claim links national just created; emailed after they commit. */
 data class ClaimLinksCreated(val links: List<UUID>)
 
-/**
- * Emails roster invites and claim links from the outbox, in the background (second review M4): a 500-row roster no
- * longer sends 500 emails inside the lead's request, and if the app stops partway, the ones not emailed yet go out
- * when it starts again. Each email carries a new token, and only its hash is stored, so the outbox never holds a
- * usable link. If any email fails, the event stays unfinished and is retried on the next start, for those only.
- */
 @Component
 class InviteEmails(private val dsl: DSLContext, private val mailer: Mailer, @Value("\${portal.frontend-url}") private val frontendUrl: String) {
 	@ApplicationModuleListener(propagation = Propagation.NOT_SUPPORTED)
@@ -58,7 +50,6 @@ class InviteEmails(private val dsl: DSLContext, private val mailer: Mailer, @Val
 			val token = Tokens.new()
 			dsl.update(CLAIM_LINK).set(CLAIM_LINK.TOKEN_HASH, Tokens.hash(token)).where(CLAIM_LINK.ID.eq(id)).execute()
 			val email = Emails.claim(first ?: "there", "${frontendUrl.trimEnd('/')}/claim/$token", RegistrationService.LINK_LIFETIME.toDays().toInt())
-			// Every address on file gets it (PRD); one that arrives is enough to count it as sent.
 			if (addresses!!.map { mailer.send(email, it!!, person = person) }.any { it }) {
 				dsl.update(CLAIM_LINK).set(CLAIM_LINK.EMAILED_AT, OffsetDateTime.now()).where(CLAIM_LINK.ID.eq(id)).execute()
 			} else {

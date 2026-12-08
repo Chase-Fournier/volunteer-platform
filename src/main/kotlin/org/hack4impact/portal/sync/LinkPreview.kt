@@ -9,7 +9,6 @@ import org.hack4impact.portal.resolver.Resolver
 import org.hack4impact.portal.resolver.World
 import java.util.UUID
 
-/** Who a linked resource is for: a project's team, or a chapter's active members or its leads. */
 enum class LinkTarget(val key: String) {
 	PROJECT_TEAM("project_team"), CHAPTER_MEMBERS("chapter_members"), CHAPTER_LEADS("chapter_leads");
 
@@ -18,17 +17,7 @@ enum class LinkTarget(val key: String) {
 	}
 }
 
-/**
- * Who should have a resource once it's linked to a target (wiki: staged-rollout-stage-2, linking existing resources by
- * hand): the resolver's answer for today's data with the resource attached. Extracted from the full portal's
- * `AdoptionReports.desired()`, so stage 3's adoption report can call the same function.
- */
 object LinkPreview {
-	/**
-	 * Attaches [resourceId] to [target] in [world] and resolves it. A resource already attached to that project (a
-	 * template resource) keeps its audience, level and gate; one national starts gets the team, [access], and the
-	 * agreement gate when its tool is sensitive. A chapter target uses the chapter audience and [access].
-	 */
 	fun wouldHave(world: World, resourceId: UUID, target: LinkTarget, projectId: UUID?, access: Access): Set<UUID> {
 		val resource = world.resources.firstOrNull { it.id == resourceId } ?: return emptySet()
 		val proposed = when (target) {

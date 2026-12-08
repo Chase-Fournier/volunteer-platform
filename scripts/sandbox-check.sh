@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Stage 2 package 9: loads a fixture into the local sandbox's database, dry-runs against the sandboxes, and compares the
-# planned diff with the fixture's `expect` list. Nothing in the tools is changed. Run scripts/sandbox-setup.sh once first.
-#
-#   scripts/sandbox-check.sh <fixture> [env files…]      (env files default to deploy/sandbox/sandbox.env)
-#   scripts/sandbox-check.sh --discover [env files…]     prints what the adapters see, to help write a fixture
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $# -gt 0 ]] || { echo "usage: scripts/sandbox-check.sh <fixture>|--discover [env files…]" >&2; exit 2; }

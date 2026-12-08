@@ -34,7 +34,6 @@ class GitHubAppTokenTests {
 
 	private val pkcs8 = pem("PRIVATE KEY", keys.private.encoded)
 
-	// GitHub issues PKCS#1. For a 2048-bit key, PKCS#8 is a 26-byte header around the PKCS#1 bytes.
 	private val pkcs1 = pem("RSA PRIVATE KEY", keys.private.encoded.copyOfRange(26, keys.private.encoded.size))
 
 	private fun verifies(jwt: String): Boolean {
@@ -65,7 +64,7 @@ class GitHubAppTokenTests {
 		assertEquals("ghs_test", tokens())
 		assertEquals("ghs_test", tokens())
 		server.verify(1, postRequestedFor(urlEqualTo("/app/installations/678/access_tokens")))
-		clock.now = Instant.parse("2026-10-09T12:59:30Z") // within a minute of expiry
+		clock.now = Instant.parse("2026-10-09T12:59:30Z")
 		tokens()
 		server.verify(2, postRequestedFor(urlEqualTo("/app/installations/678/access_tokens")))
 	}

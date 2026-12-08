@@ -5,7 +5,6 @@ build/
 !**/src/main/**/build/
 !**/src/test/**/build/
 
-### STS ###
 .apt_generated
 .classpath
 .factorypath
@@ -17,7 +16,6 @@ bin/
 !**/src/main/**/bin/
 !**/src/test/**/bin/
 
-### IntelliJ IDEA ###
 .idea
 *.iws
 *.iml
@@ -26,36 +24,27 @@ out/
 !**/src/main/**/out/
 !**/src/test/**/out/
 
-### NetBeans ###
 /nbproject/private/
 /nbbuild/
 /dist/
 /nbdist/
 /.nb-gradle/
 
-### VS Code ###
 .vscode/
 
-### Kotlin ###
 .kotlin
 
-### Local secrets ###
 .env
 *.env
 *.pem
 *.json.key
 
-### jqwik (local failure replay) ###
 .jqwik-database
 
-### Local credential files (sandbox keys) ###
 secrets/
-# The local sandbox's generated certificates and keys (scripts/sandbox-setup.sh)
 deploy/sandbox/certs/
 
-### Sandbox check fixture (specific to your sandboxes) ###
 sandbox-fixture.yml
 
-# Python caches (code review W1)
 __pycache__/
 *.pyc

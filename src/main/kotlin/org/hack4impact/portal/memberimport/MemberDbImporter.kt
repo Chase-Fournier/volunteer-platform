@@ -22,17 +22,6 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-/**
- * Copies the national member database into the portal's tables: schools, terms, chapters, people and their tool
- * accounts (stage 1; wiki: staged-rollout), and the partners and project roles projects pick from (stage 2). Projects
- * and their teams aren't imported: they're made in the portal (wiki decision 168).
- *
- * The member DB is read-only and incomplete; the portal's data wins. Each row is upserted by
- * `source_id`, and an existing row is only updated while nobody has edited it in the portal
- * (`updated_at <= imported_at`) and, for people, before they've claimed their account.
- * Every row runs in its own savepoint, so one bad row is reported instead of failing the run.
- * Call inside a transaction.
- */
 @Component
 class MemberDbImporter(private val dsl: DSLContext) {
 
@@ -48,8 +37,6 @@ class MemberDbImporter(private val dsl: DSLContext) {
 		reportLeadership(source, report)
 		return report
 	}
-
-	// Lookups -------------------------------------------------------------------------------
 
 	private fun importInstitutions(source: JdbcClient, report: ImportReport): Map<UUID, UUID> {
 		val counts = report.counts("institution")
@@ -96,7 +83,7 @@ class MemberDbImporter(private val dsl: DSLContext) {
 			.query { rs, _ ->
 				counts.read++
 				val id = rs.uuid("id")
-				val code = rs.getString("code").trim().lowercase() // char(20): padded with spaces
+				val code = rs.getString("code").trim().lowercase()
 				when {
 					rs.getObject("deleted_at") != null -> counts.skipped++
 					!code.matches(Regex("^[a-z0-9][a-z0-9_-]*$")) -> skip(report, "chapter", id, "code '$code' isn't a valid slug")
@@ -116,17 +103,12 @@ class MemberDbImporter(private val dsl: DSLContext) {
 		return sourceMap(CHAPTER)
 	}
 
-	/**
-	 * Partners leads pick from. One deleted in the member database is deleted here too (once imported, it stays as a
-	 * row, since projects may point at it), so it can't be picked; restored there, the upsert restores it here.
-	 */
 	private fun importPartners(source: JdbcClient, report: ImportReport) {
 		val counts = report.counts("partner")
 		source.sql("SELECT id, name, website, deleted_at FROM partners ORDER BY id").query { rs, _ ->
 			counts.read++
 			val deletedAt = rs.getObject("deleted_at", OffsetDateTime::class.java)
 			if (deletedAt != null) {
-				// imported_at moves with it, so the deletion doesn't count as an edit made in the portal.
 				val deleted = dsl.update(PARTNER)
 					.set(PARTNER.DELETED_AT, deletedAt)
 					.set(PARTNER.IMPORTED_AT, DSL.currentOffsetDateTime())
@@ -141,8 +123,6 @@ class MemberDbImporter(private val dsl: DSLContext) {
 			}
 		}.list()
 	}
-
-	// People --------------------------------------------------------------------------------
 
 	private data class Profile(val email: String?, val termId: UUID?, val updatedAt: OffsetDateTime)
 
@@ -246,20 +226,18 @@ class MemberDbImporter(private val dsl: DSLContext) {
 			val value = github?.value ?: raw
 			val person = people[volunteer]
 			when {
-				!seenRows.add(Triple(id, tool, value)) -> counts.skipped++ // exact duplicate row; the table has no primary key
+				!seenRows.add(Triple(id, tool, value)) -> counts.skipped++
 				tool !in setOf("google", "github", "slack", "notion") -> {
 					counts.skipped++
 					unmanaged.merge(tool, 1, Int::plus)
 				}
-				person == null -> counts.skipped++ // volunteer was soft-deleted or not imported
+				person == null -> counts.skipped++
 				github?.problem != null -> skip(report, "tool_account", id, "GitHub value '$raw' ${github.problem}")
-				ownerOf[tool to value] == volunteer -> counts.skipped++ // same link stored twice under different row IDs
+				ownerOf[tool to value] == volunteer -> counts.skipped++
 				ownerOf[tool to value] != null ->
 					skip(report, "tool_account", id, "$tool account '$value' is also linked to volunteer ${ownerOf[tool to value]}")
 				else -> {
 					ownerOf[tool to value] = volunteer
-					// A person may have several accounts per tool (e.g. Slack IDs in two workspaces); all are kept.
-					// GitHub: a bare number is a user ID, a username is only a login. Elsewhere '@' means an email (a login).
 					val isId = github?.isId ?: ('@' !in value)
 					upsert(
 						report, "tool_account", TOOL_ACCOUNT, id,
@@ -276,8 +254,6 @@ class MemberDbImporter(private val dsl: DSLContext) {
 		}.list()
 		unmanaged.forEach { (tool, n) -> report.issue("tool_account", null, "not imported", "$n $tool links (the portal doesn't manage $tool)") }
 	}
-
-	// Projects ------------------------------------------------------------------------------
 
 	private fun importProjectRoles(source: JdbcClient, report: ImportReport) {
 		val counts = report.counts("project_role")
@@ -297,12 +273,6 @@ class MemberDbImporter(private val dsl: DSLContext) {
 		}
 	}
 
-	// Helpers -------------------------------------------------------------------------------
-
-	/**
-	 * Inserts or updates the row with this source_id. An update only happens while the portal row is
-	 * unedited since the last import (plus [extraGuard]); otherwise the row is counted as kept.
-	 */
 	private fun <R : Record> upsert(
 		report: ImportReport,
 		entity: String,
@@ -356,14 +326,10 @@ class MemberDbImporter(private val dsl: DSLContext) {
 	private fun personStatus(status: String, type: String) = when {
 		status == "suspended" -> "removed"
 		status == "active" && type == "student" -> "active"
-		else -> "alumni" // type alumni or community, status inactive or hiatus: alumni until decided (wiki decision 40)
+		else -> "alumni"
 	}
 }
 
-/**
- * A member-DB GitHub value: a bare number (user ID), a username, or a URL. Real data has profile URLs
- * (`https://github.com/name`, sometimes with a repo path) and usernames with `https://` stuck in front.
- */
 internal data class GitHubValue(val value: String, val isId: Boolean, val problem: String? = null) {
 	companion object {
 		private val username = Regex("^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")

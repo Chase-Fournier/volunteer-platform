@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Google's preflight (3-Google): which scopes delegation allows, FAIL when under-granted and OK when all are. */
 class GooglePreflightTests {
 	private fun preflight(write: Boolean, allowed: Set<String>) =
 		GooglePreflight(AdapterProperties(google = AdapterProperties.Google(enabled = true, adminSubject = "provisioning@hack4impact.org", write = write))).apply {

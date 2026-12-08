@@ -17,12 +17,6 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Component
 import java.util.UUID
 
-/**
- * After a project change, everyone whose projects or access it changed gets one email (decision 131, without drafts):
- * the projects they joined or left, what they now get or no longer get, and what waits for the project agreement.
- * Access is resolved before and after the change in the change's own transaction, as the full portal's `AccessDiff`
- * does for drafts; the emails go once it commits.
- */
 @Component
 class AccessSummaries(
 	private val dsl: DSLContext,
@@ -33,10 +27,8 @@ class AccessSummaries(
 	private val agreements: org.hack4impact.portal.agreements.AgreementService,
 	@Value("\${portal.frontend-url}") private val frontendUrl: String,
 ) {
-	/** Who gets what, who waits on an agreement, and who's on which project (not closed). */
 	data class Snapshot(val grants: Map<Pair<UUID, UUID>, Access>, val awaiting: Set<Pair<UUID, UUID>>, val members: Set<Pair<UUID, UUID>>)
 
-	/** Only what the sync will act on (package 5 review R2): not resources it leaves alone, nor tools this deployment doesn't sync. */
 	fun snapshot(): Snapshot {
 		val world = worlds.load().world
 		val untouched = scope.untouched()
@@ -51,11 +43,6 @@ class AccessSummaries(
 		)
 	}
 
-	/**
-	 * Emails each of [projectId]'s team, before or after the change, whose projects or access [before] → [after] changed;
-	 * sent once the transaction commits. Returns how many. Only the team: a change to one project changes only their
-	 * access, and anything else that committed between the two snapshots stays out (package 5 review R5).
-	 */
 	fun send(before: Snapshot, after: Snapshot, projectId: UUID): Int {
 		val team = (before.members + after.members).filter { it.second == projectId }.map { it.first }.toSet()
 		fun ofTeam(keys: Collection<Pair<UUID, UUID>>) = keys.filter { it.first in team }.toSet()

@@ -45,10 +45,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/**
- * Stage 2 package 7: projects, their teams and chapter leads written to the fake member database, with Khoa's script
- * (stage 2 part included) applied: what package 7 must show on the stage 2 page.
- */
 @Import(TestcontainersConfiguration::class)
 @SpringBootTest(properties = ["portal.sync.on-request=false", "portal.agreements.on-request=false"])
 @AutoConfigureMockMvc
@@ -97,7 +93,6 @@ class MemberDbProjectTests(
 	private fun live(projectsEnabled: Boolean = true) = dsl.update(MEMBER_DB_STATE).set(MEMBER_DB_STATE.DRY_RUN, false).set(MEMBER_DB_STATE.PAUSED, false)
 		.set(MEMBER_DB_STATE.PROJECTS_ENABLED, projectsEnabled).execute()
 
-	/** A started project for the imported partner RISE DC, written once. */
 	private fun started(name: String = "Food Drive", slug: String? = null, partner: UUID = portalId(PARTNER, RISE), past: UUID? = null): UUID {
 		val project = projects.create(umd, ProjectInput(name, slug = slug, partnerId = partner, pastProjectId = past, startsOn = LocalDate.parse("2026-09-01")), system).id!!
 		projects.setStatus(umd, record(project), "active", system)
@@ -111,7 +106,7 @@ class MemberDbProjectTests(
 		MemberDbFixture.resetWritable()
 		dsl.emptyPortalTables()
 		dsl.insertInto(MEMBER_DB_STATE).defaultValues().execute()
-		pull.pull(force = true) // chapters, volunteers, partners and project roles come in
+		pull.pull(force = true)
 		umd = portalId(CHAPTER, UMD)
 		dsl.insertInto(PERSON).set(PERSON.FIRST_NAME, "Nora").set(PERSON.LAST_NAME, "National").set(PERSON.STATUS, "active").set(PERSON.ORG_EMAIL, "nora@hack4impact.org")
 			.returningResult(PERSON.ID).fetchSingle().value1()!!.also { dsl.insertInto(NATIONAL_ADMIN).set(NATIONAL_ADMIN.PERSON_ID, it).execute() }
@@ -123,7 +118,7 @@ class MemberDbProjectTests(
 		val draft = projects.create(umd, ProjectInput("Food Drive", partnerId = portalId(PARTNER, RISE), startsOn = LocalDate.parse("2026-09-01")), system).id!!
 		projects.addMember(umd, record(draft), MemberInput(person(ADA), role(ENGINEER)), system)
 		writer.runDue()
-		assertEquals(0L, count("SELECT count(*) FROM projects WHERE name = 'Food Drive'")) // a draft isn't written
+		assertEquals(0L, count("SELECT count(*) FROM projects WHERE name = 'Food Drive'"))
 		assertEquals("done", projectWrite(draft).state)
 
 		projects.setStatus(umd, record(draft), "active", system)
@@ -151,7 +146,7 @@ class MemberDbProjectTests(
 			assertEquals("completed", this["status"])
 			assertNotNull(this["end_date"])
 		}
-		assertEquals(1L, count("SELECT count(*) FROM project_assignments WHERE project_engagement_id = ?", draft)) // ended, not deleted
+		assertEquals(1L, count("SELECT count(*) FROM project_assignments WHERE project_engagement_id = ?", draft))
 	}
 
 	@Test
@@ -171,7 +166,7 @@ class MemberDbProjectTests(
 		assertNotNull(rows[0]["end_date"])
 		assertNull(rows[1]["end_date"])
 		assertEquals(rows.size, 2)
-		writer.runDue() // writing again changes nothing
+		writer.runDue()
 		assertEquals(2L, count("SELECT count(*) FROM project_assignments WHERE project_engagement_id = ?", project))
 	}
 
@@ -181,7 +176,7 @@ class MemberDbProjectTests(
 		val project = started(past = ORPHAN)
 		projects.addMember(umd, record(project), MemberInput(person(ADA), role(ENGINEER)), system)
 		writer.runDue()
-		assertEquals(mapOf("name" to "Orphan Project", "status" to "inactive"), one("SELECT name, status FROM projects WHERE id = ?", ORPHAN)) // left as it was
+		assertEquals(mapOf("name" to "Orphan Project", "status" to "inactive"), one("SELECT name, status FROM projects WHERE id = ?", ORPHAN))
 		assertEquals(ORPHAN, one("SELECT project_id FROM project_engagements WHERE id = ?", project)["project_id"])
 		assertEquals(1L, count("SELECT count(*) FROM project_assignments WHERE project_engagement_id = ?", project))
 	}
@@ -196,7 +191,7 @@ class MemberDbProjectTests(
 		assertEquals("RISE DC Portal (UMD 2026)", one("SELECT name FROM projects WHERE id = ?", record(second).memberDbProjectId!!)["name"])
 		val third = started("RISE DC Portal", slug = "rise-dc-portal-3")
 		writer.runDue()
-		assertEquals("failed", projectWrite(third).state) // all three taken: national renames it
+		assertEquals("failed", projectWrite(third).state)
 		assertTrue("rename the project" in projectWrite(third).lastError!!)
 
 		projects.update(umd, record(first), ProjectInput("Food Bank App", partnerId = portalId(PARTNER, RISE), startsOn = LocalDate.parse("2026-09-01")), system)
@@ -239,7 +234,6 @@ class MemberDbProjectTests(
 		}
 		assertEquals("Co-lead", one("SELECT r.name FROM leadership_assignments l JOIN leadership_roles r ON r.id = l.leadership_role_id WHERE l.id = ?", coLead)["name"])
 
-		// The co-lead's role ends (even on a future date): the assignment's end date follows at once.
 		dsl.update(CHAPTER_ROLE).set(CHAPTER_ROLE.ENDS_AT, OffsetDateTime.now().plusDays(30)).where(CHAPTER_ROLE.ID.eq(coLead)).execute()
 		writes.requestLeadership(coLead)
 		writer.runDue()
@@ -254,17 +248,17 @@ class MemberDbProjectTests(
 			.returningResult(PERSON.ID).fetchSingle().value1()!!
 		dsl.insertInto(CHAPTER_MEMBERSHIP).set(CHAPTER_MEMBERSHIP.PERSON_ID, nia).set(CHAPTER_MEMBERSHIP.CHAPTER_ID, umd).execute()
 		writes.request(nia)
-		dsl.update(MEMBER_DB_WRITE).set(MEMBER_DB_WRITE.NEXT_TRY_AT, OffsetDateTime.now().plusHours(1)).where(MEMBER_DB_WRITE.PERSON_ID.eq(nia)).execute() // not written yet
+		dsl.update(MEMBER_DB_WRITE).set(MEMBER_DB_WRITE.NEXT_TRY_AT, OffsetDateTime.now().plusHours(1)).where(MEMBER_DB_WRITE.PERSON_ID.eq(nia)).execute()
 		projects.addMember(umd, record(project), MemberInput(nia, role(ENGINEER)), system)
 
 		writer.runDue()
 		with(projectWrite(project)) {
 			assertEquals("pending", state)
-			assertEquals(0, attempts) // waiting isn't failing
+			assertEquals(0, attempts)
 			assertTrue(nia.toString() in waitingOn!!.data())
 		}
 		mvc.get("/api/national/member-db/projects/$project/preview") { with(nora) }.andExpect { jsonPath("$.waitingOn[0]") { value("Nia New") } }
-		assertEquals(0L, count("SELECT count(*) FROM project_engagements WHERE id = ?", project)) // nothing half-written
+		assertEquals(0L, count("SELECT count(*) FROM project_engagements WHERE id = ?", project))
 
 		dsl.update(MEMBER_DB_WRITE).set(MEMBER_DB_WRITE.STATE, "failed").where(MEMBER_DB_WRITE.PERSON_ID.eq(nia)).execute()
 		dsl.update(MEMBER_DB_PROJECT_WRITE).setNull(MEMBER_DB_PROJECT_WRITE.NEXT_TRY_AT).execute()
@@ -305,12 +299,10 @@ class MemberDbProjectTests(
 		assertEquals(1, writer.runDue())
 		val written = tools.jackson.databind.json.JsonMapper.builder().build().readTree(projectWrite(project).written!!.data())
 		for ((key, value) in planned) {
-			if (key == "projects.id") continue // a new row's ID is chosen when it's written
+			if (key == "projects.id") continue
 			assertEquals(value, written.path(key).takeUnless { it.isNull }?.asString(), key)
 		}
 	}
-
-	// Package 7 review fixes -----------------------------------------------------------------------------------------
 
 	@Test
 	fun `a write repeated after its stamps were lost makes no duplicates (review R2)`() {
@@ -318,16 +310,14 @@ class MemberDbProjectTests(
 		val partner = dsl.insertInto(PARTNER).set(PARTNER.NAME, "Brand New Partner").returningResult(PARTNER.ID).fetchSingle().value1()!!
 		val project = started(partner = partner)
 		projects.addMember(umd, record(project), MemberInput(person(ADA), role(ENGINEER)), system)
-		// The member database's half commits; the app stops before the portal stamps the IDs. Then the worker retries.
 		db.inTransaction(writer.planProject(project).ops)
 		writer.writeProject(project)
 		assertEquals(1L, count("SELECT count(*) FROM projects WHERE name LIKE 'Food Drive%'"))
-		assertEquals(project, one("SELECT project_id FROM project_engagements WHERE id = ?", project)["project_id"]) // the row's ID is the project's
+		assertEquals(project, one("SELECT project_id FROM project_engagements WHERE id = ?", project)["project_id"])
 		assertEquals(project, record(project).memberDbProjectId)
 		assertEquals(partner, dsl.select(PARTNER.SOURCE_ID).from(PARTNER).where(PARTNER.ID.eq(partner)).fetchSingle().value1())
 		assertEquals(1L, count("SELECT count(*) FROM partners WHERE name = 'Brand New Partner'"))
 
-		// The same after a role change: one open assignment, for the new role.
 		projects.setMemberRole(umd, record(project), person(ADA), MemberRoleInput(role(TECH_LEAD)), system)
 		db.inTransaction(writer.planProject(project).ops)
 		writer.writeProject(project)

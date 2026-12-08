@@ -38,9 +38,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** The sync engine changing tools, against in-memory tools (full portal build plan step 9, ported for stage 2). */
 @Import(TestcontainersConfiguration::class, FakeTools::class)
-@SpringBootTest(properties = ["portal.sync.on-request=false"]) // the tests run the engine themselves
+@SpringBootTest(properties = ["portal.sync.on-request=false"])
 class SyncApplyTests(
 	@Autowired private val dsl: DSLContext,
 	@Autowired private val engine: SyncEngine,
@@ -85,11 +84,10 @@ class SyncApplyTests(
 		umd = dsl.insertInto(CHAPTER).set(CHAPTER.CODE, "umd").set(CHAPTER.NAME, "UMD").returningResult(CHAPTER.ID).fetchSingle().value1()!!
 		person("Ada", "U-ada")
 		person("Bo", "U-bo")
-		person("Cy", null) // no Slack account yet
+		person("Cy", null)
 		developer = dsl.insertInto(PROJECT_ROLE).set(PROJECT_ROLE.NAME, "Developer").returningResult(PROJECT_ROLE.ID).fetchSingle().value1()!!
 		project = dsl.insertInto(PROJECT).set(PROJECT.CHAPTER_ID, umd).set(PROJECT.NAME, "RISE DC").set(PROJECT.SLUG, "rise-dc").set(PROJECT.STATUS, "active")
 			.returningResult(PROJECT.ID).fetchSingle().value1()!!
-		// Made in the portal (step 8), not created in Slack yet.
 		channel = dsl.insertInto(RESOURCE).set(RESOURCE.TOOL, "slack").set(RESOURCE.NAME, "umd-rise-dc").set(RESOURCE.CHAPTER_ID, umd)
 			.returningResult(RESOURCE.ID).fetchSingle().value1()!!
 		dsl.insertInto(PROJECT_RESOURCE).set(PROJECT_RESOURCE.PROJECT_ID, project).set(PROJECT_RESOURCE.RESOURCE_ID, channel)
@@ -115,7 +113,7 @@ class SyncApplyTests(
 	fun `out of dry run, the channel is created and the team added, and the next run has nothing to do`() {
 		applying("slack")
 		val first = slackRun()
-		assertEquals("create umd-rise-dc", slack.writes.first()) // created before anyone is added
+		assertEquals("create umd-rise-dc", slack.writes.first())
 		assertEquals(setOf("grant new-umd-rise-dc U-ada WRITE", "grant new-umd-rise-dc U-bo WRITE"), slack.writes.drop(1).toSet())
 		assertEquals("completed", first.status)
 		assertEquals(2, first.applied)
@@ -128,14 +126,13 @@ class SyncApplyTests(
 
 		slack.writes.clear()
 		val second = slackRun()
-		assertEquals(emptyList(), slack.writes) // idempotent: nothing left to change
+		assertEquals(emptyList(), slack.writes)
 		assertEquals(0, second.adds)
 	}
 
 	@Test
 	fun `someone with two accounts in the tool gets access on their H4I one`() {
 		applying("slack")
-		// Her H4I account, and an old one the tool happens to list after it.
 		dsl.insertInto(TOOL_ACCOUNT).set(TOOL_ACCOUNT.PERSON_ID, people.getValue("Ada")).set(TOOL_ACCOUNT.TOOL, "slack").set(TOOL_ACCOUNT.EXTERNAL_ID, "U-ada-old").execute()
 		slack.accounts = slack.accounts + ToolAccount("U-ada-old", "ada-old", "ada@gmail.test", null, AccountState.ACTIVE)
 		slackRun()
@@ -146,7 +143,6 @@ class SyncApplyTests(
 	@Test
 	fun `a just-created H4I account gets the access even before the tool lists it`() {
 		applying("slack")
-		// Ada's listed account is an old one; her H4I account was just created (Google's listing lags).
 		dsl.deleteFrom(TOOL_ACCOUNT).where(TOOL_ACCOUNT.PERSON_ID.eq(people.getValue("Ada"))).execute()
 		dsl.insertInto(TOOL_ACCOUNT).set(TOOL_ACCOUNT.PERSON_ID, people.getValue("Ada")).set(TOOL_ACCOUNT.TOOL, "slack").set(TOOL_ACCOUNT.EXTERNAL_ID, "U-ada-old").execute()
 		dsl.insertInto(TOOL_ACCOUNT).set(TOOL_ACCOUNT.PERSON_ID, people.getValue("Ada")).set(TOOL_ACCOUNT.TOOL, "slack").set(TOOL_ACCOUNT.EXTERNAL_ID, "U-ada-new")
@@ -165,13 +161,11 @@ class SyncApplyTests(
 		assertTrue("invite new-umd-rise-dc cy@hack4impact.org" in slack.writes)
 		with(record("Cy")!!) {
 			assertEquals("waiting_on_member", status)
-			assertNotNull(appliedAt) // the portal gave it, so the portal may take it back
+			assertNotNull(appliedAt)
 		}
-		// The next run doesn't invite again while the invitation is pending (second review M2)…
 		slack.writes.clear()
 		slackRun()
 		assertTrue(slack.writes.none { it.startsWith("invite") }, slack.writes.toString())
-		// …but a week later it does, as the first may have expired.
 		dsl.update(SYNC_RECORD).set(SYNC_RECORD.LAST_ATTEMPT_AT, OffsetDateTime.now().minusDays(8)).where(SYNC_RECORD.PERSON_ID.eq(people.getValue("Cy"))).execute()
 		slackRun()
 		assertTrue(slack.writes.any { it.startsWith("invite") }, slack.writes.toString())
@@ -181,7 +175,6 @@ class SyncApplyTests(
 	fun `access the portal applied and no longer wants is removed, and access it never gave is left alone`() {
 		applying("slack")
 		slackRun()
-		// Bo leaves the project; someone the portal never added (Ada's alt account) appears by hand.
 		dsl.update(PROJECT_MEMBER).set(PROJECT_MEMBER.REMOVED_AT, OffsetDateTime.now()).where(PROJECT_MEMBER.PERSON_ID.eq(people.getValue("Bo"))).execute()
 		person("Di", "U-di")
 		slack.accounts = slack.accounts + ToolAccount("U-di", "di", null, null, AccountState.ACTIVE)
@@ -192,7 +185,7 @@ class SyncApplyTests(
 		val run = slackRun()
 		assertEquals(listOf("revoke new-umd-rise-dc U-bo"), slack.writes)
 		assertEquals(1, run.removed)
-		assertEquals(1, run.drift) // Di stays: the portal never gave it
+		assertEquals(1, run.drift)
 		with(record("Bo")!!) {
 			assertEquals("absent", desired)
 			assertEquals("in_sync", status)
@@ -203,18 +196,16 @@ class SyncApplyTests(
 	@Test
 	fun `access the portal raised is lowered again, and access raised by hand is left alone (decision 144)`() {
 		applying("slack")
-		slackRun() // Ada and Bo get write
+		slackRun()
 		val access = { level: String -> dsl.update(PROJECT_RESOURCE).set(PROJECT_RESOURCE.ACCESS_LEVEL, level).where(PROJECT_RESOURCE.RESOURCE_ID.eq(channel)).execute() }
 		access("admin")
 		slackRun()
 		assertEquals("admin", record("Ada")!!.appliedAccessLevel)
-		// Back to write: the portal lowers what it raised.
 		slack.writes.clear()
 		access("write")
 		val lowered = slackRun()
 		assertEquals(listOf("grant ${slackChannel()} U-ada WRITE", "grant ${slackChannel()} U-bo WRITE"), slack.writes.sorted())
 		assertTrue(outcomes(lowered.runId).count { it == "change:applied" } == 2)
-		// Raised by hand in Slack above what the portal gave: reported as drift, not lowered.
 		slack.resources = slack.resources.mapValues { (_, members) -> members.map { if (it.accountId == "U-bo") it.copy(access = Access.ADMIN) else it } }
 		slack.writes.clear()
 		val handRaised = slackRun()
@@ -227,14 +218,13 @@ class SyncApplyTests(
 		applying("slack")
 		dsl.update(TOOL_SETTING).set(TOOL_SETTING.MAX_REMOVALS, 0).where(TOOL_SETTING.TOOL.eq("slack")).execute()
 		slackRun()
-		// Not something a lead did to the team: Bo stopped being a member at all (a lead's removal isn't held, decision 178).
 		dsl.update(PERSON).set(PERSON.STATUS, "removed").where(PERSON.ID.eq(people.getValue("Bo"))).execute()
 		member("Cy")
 		slack.writes.clear()
 
 		val run = slackRun()
 		assertEquals("paused", run.status)
-		assertEquals(listOf("invite new-umd-rise-dc cy@hack4impact.org"), slack.writes) // no revoke
+		assertEquals(listOf("invite new-umd-rise-dc cy@hack4impact.org"), slack.writes)
 		assertTrue("remove:held" in outcomes(run.runId))
 		val task = dsl.selectFrom(ADMIN_TASK).where(ADMIN_TASK.RUN_ID.eq(run.runId)).fetchSingle()
 		assertEquals("confirm_removals", task.action)
@@ -255,7 +245,7 @@ class SyncApplyTests(
 			assertTrue(nextRetryAt!!.isAfter(OffsetDateTime.now()))
 		}
 		val tooSoon = slackRun()
-		assertTrue(outcomes(tooSoon.runId).all { it == "add:skipped" }) // not due yet
+		assertTrue(outcomes(tooSoon.runId).all { it == "add:skipped" })
 		assertEquals(1, record("Ada")!!.attempts)
 
 		dsl.update(SYNC_RECORD).set(SYNC_RECORD.ATTEMPTS, SyncApplier.MAX_ATTEMPTS - 1).set(SYNC_RECORD.NEXT_RETRY_AT, OffsetDateTime.now().minusMinutes(1)).execute()
@@ -264,10 +254,10 @@ class SyncApplyTests(
 
 		slack.failWrites = null
 		val waiting = slackRun()
-		assertTrue(outcomes(waiting.runId).all { it == "add:skipped" }) // no more automatic retries
+		assertTrue(outcomes(waiting.runId).all { it == "add:skipped" })
 		assertEquals("dead_letter", record("Ada")!!.status)
 
-		dsl.update(SYNC_RECORD).set(SYNC_RECORD.STATUS, "pending").set(SYNC_RECORD.ATTEMPTS, 0).execute() // a person resets it
+		dsl.update(SYNC_RECORD).set(SYNC_RECORD.STATUS, "pending").set(SYNC_RECORD.ATTEMPTS, 0).execute()
 		slackRun()
 		assertEquals("in_sync", record("Ada")!!.status)
 	}
@@ -281,7 +271,7 @@ class SyncApplyTests(
 		assertEquals(1, tries().value1())
 		assertTrue(tries().value2()!!.isAfter(OffsetDateTime.now()))
 		slack.writes.clear()
-		assertTrue("create_resource:skipped" in outcomes(slackRun().runId)) // not due yet
+		assertTrue("create_resource:skipped" in outcomes(slackRun().runId))
 		assertTrue(slack.writes.isEmpty(), slack.writes.toString())
 
 		dsl.update(RESOURCE).set(RESOURCE.CREATE_ATTEMPTS, SyncApplier.MAX_ATTEMPTS - 1).set(RESOURCE.CREATE_RETRY_AT, OffsetDateTime.now().minusMinutes(1)).where(RESOURCE.ID.eq(channel)).execute()
@@ -290,9 +280,9 @@ class SyncApplyTests(
 		assertEquals(channel, task.resourceId)
 		assertTrue("down" in task.description!!, task.description)
 		slack.failWrites = null
-		assertTrue("create_resource:skipped" in outcomes(slackRun().runId)) // not on its own any more
+		assertTrue("create_resource:skipped" in outcomes(slackRun().runId))
 		slackRun()
-		assertEquals(1, dsl.fetchCount(ADMIN_TASK, ADMIN_TASK.ACTION.eq("create_resource"))) // one task, not one per run
+		assertEquals(1, dsl.fetchCount(ADMIN_TASK, ADMIN_TASK.ACTION.eq("create_resource")))
 
 		queue.done(task.id!!, org.hack4impact.portal.auth.Viewer(null, "national", "National", true, emptyMap()))
 		assertEquals(0, tries().value1())
@@ -313,12 +303,11 @@ class SyncApplyTests(
 		applying("slack")
 		slackRun()
 		dsl.update(PROJECT).set(PROJECT.STATUS, "closed").where(PROJECT.ID.eq(project)).execute()
-		// Even the strictest limit: a close is the lead's own act (decision 178), and it removes the whole team.
 		dsl.update(TOOL_SETTING).set(TOOL_SETTING.MAX_REMOVALS, 0).where(TOOL_SETTING.TOOL.eq("slack")).execute()
 		slack.writes.clear()
 		val run = slackRun()
 		assertEquals("completed", run.status)
-		assertEquals("archive new-umd-rise-dc", slack.writes.last()) // after both members are out
+		assertEquals("archive new-umd-rise-dc", slack.writes.last())
 		assertEquals(setOf("revoke new-umd-rise-dc U-ada", "revoke new-umd-rise-dc U-bo"), slack.writes.dropLast(1).toSet())
 		assertEquals(1, run.archives)
 		assertNotNull(dsl.select(RESOURCE.ARCHIVED_AT).from(RESOURCE).where(RESOURCE.ID.eq(channel)).fetchSingle().value1())
@@ -330,20 +319,19 @@ class SyncApplyTests(
 		slack.resources = mapOf(ToolResource("C1", "umd-rise-dc") to listOf(ResourceMember("U-ada", Access.ADMIN, implicit = true)))
 		dsl.update(RESOURCE).set(RESOURCE.EXTERNAL_ID, "C1").where(RESOURCE.ID.eq(channel)).execute()
 		val run = slackRun()
-		assertEquals(listOf("grant C1 U-bo WRITE"), slack.writes) // Ada isn't added: her role already gives it
+		assertEquals(listOf("grant C1 U-bo WRITE"), slack.writes)
 		assertEquals(0, run.drift)
 
 		dsl.update(PROJECT_MEMBER).set(PROJECT_MEMBER.REMOVED_AT, OffsetDateTime.now()).where(PROJECT_MEMBER.PERSON_ID.eq(people.getValue("Ada"))).execute()
 		slack.writes.clear()
 		val after = slackRun()
-		assertEquals(emptyList(), slack.writes) // and never removed or reported as drift
+		assertEquals(emptyList(), slack.writes)
 		assertEquals(0, after.drift)
 	}
 
 	@Test
 	fun `a create the tool refuses because the name is taken goes to national at once, without retries`() {
 		applying("slack")
-		// Slack's listing didn't show it (a private channel the app isn't in), but the name is taken.
 		slack.failWrites = Rejected(Tool.SLACK, "conversations.create: name_taken (probably an existing channel the portal can't see)")
 		val run = slackRun()
 		assertEquals(listOf("add:skipped", "add:skipped", "resource_exists:null"), outcomes(run.runId))
@@ -358,7 +346,7 @@ class SyncApplyTests(
 		slack.failWrites = null
 		slack.writes.clear()
 		val next = slackRun()
-		assertEquals(emptyList(), slack.writes) // left alone until national decides
+		assertEquals(emptyList(), slack.writes)
 		assertEquals(emptyList(), outcomes(next.runId))
 	}
 
@@ -367,12 +355,12 @@ class SyncApplyTests(
 		applying("slack")
 		slack.resources = mapOf(ToolResource("C-old", "umd-rise-dc") to listOf(ResourceMember("U-ada", Access.WRITE)))
 		dsl.update(RESOURCE).set(RESOURCE.EXTERNAL_ID, "C-old").set(RESOURCE.MANAGED, "adopted").where(RESOURCE.ID.eq(channel)).execute()
-		slackRun() // Bo is added; Ada was already there
+		slackRun()
 		dsl.update(PROJECT).set(PROJECT.STATUS, "closed").where(PROJECT.ID.eq(project)).execute()
 		slack.writes.clear()
 
 		val run = slackRun()
-		assertEquals(listOf("revoke C-old U-bo"), slack.writes) // only who the portal added; Ada stays, the channel stays
+		assertEquals(listOf("revoke C-old U-bo"), slack.writes)
 		assertEquals(0, run.archives)
 		assertNull(dsl.select(RESOURCE.ARCHIVED_AT).from(RESOURCE).where(RESOURCE.ID.eq(channel)).fetchSingle().value1())
 	}
@@ -387,11 +375,11 @@ class SyncApplyTests(
 		applying("slack")
 		slackRun()
 		val created = slack.resources
-		slack.resources = emptyMap() // deleted in Slack
+		slack.resources = emptyMap()
 		slack.writes.clear()
 
 		val run = slackRun()
-		assertEquals(emptyList(), slack.writes) // nobody is added to what isn't there: no failures, no dead letters
+		assertEquals(emptyList(), slack.writes)
 		assertEquals(0, run.adds)
 		assertEquals(1, run.missingResources)
 		slackRun()
@@ -413,14 +401,14 @@ class SyncApplyTests(
 
 	@Test
 	fun `the retry pass asks for tools with unfinished work, only when they're out of dry run`() {
-		member("Cy") // no Slack account: waited for
+		member("Cy")
 		val later = java.time.OffsetDateTime.now().plusHours(2)
 		slackRun()
-		assertEquals(emptySet(), retries.due(later)) // in dry run: nothing a run could finish
+		assertEquals(emptySet(), retries.due(later))
 		applying("slack")
 		slackRun()
 		assertEquals("waiting_on_member", record("Cy")!!.status)
-		assertEquals(emptySet(), retries.due(java.time.OffsetDateTime.now())) // just looked
+		assertEquals(emptySet(), retries.due(java.time.OffsetDateTime.now()))
 		assertEquals(setOf(Tool.SLACK), retries.due(later))
 	}
 
@@ -435,7 +423,6 @@ class SyncApplyTests(
 		assertEquals("completed", lead.status)
 		assertEquals(listOf("revoke new-umd-rise-dc U-bo"), slack.writes)
 
-		// Ada is still on the team but stopped being a member: nobody asked for that removal, so it waits.
 		dsl.update(PERSON).set(PERSON.STATUS, "removed").where(PERSON.ID.eq(people.getValue("Ada"))).execute()
 		slack.writes.clear()
 		val other = slackRun()

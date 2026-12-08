@@ -16,10 +16,6 @@ import org.springframework.test.context.DynamicPropertySource
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/**
- * Package 8 review R1: stage 2's member-database checks against what production may have before Khoa's stage 2 run, a
- * `portal_sync`-like login with only stage 1's grants and the original `projects.status_valid`, with the write switch on.
- */
 @Import(TestcontainersConfiguration::class)
 @SpringBootTest(properties = ["portal.sync.on-request=false"])
 class PreflightGrantsTests(@Autowired private val preflight: Preflight, @Autowired private val dsl: DSLContext) {
@@ -37,7 +33,6 @@ class PreflightGrantsTests(@Autowired private val preflight: Preflight, @Autowir
 		}
 	}
 
-	/** As the owner of the fake member database. */
 	private val owner by lazy { MemberDbFixture.writable.let { JdbcClient.create(org.springframework.jdbc.datasource.DriverManagerDataSource(it.url, it.username, it.password)) } }
 
 	private fun List<Check>.of(area: String, name: String) = single { it.area == area && it.name == name }
@@ -47,7 +42,6 @@ class PreflightGrantsTests(@Autowired private val preflight: Preflight, @Autowir
 		MemberDbFixture.resetWritable()
 		dsl.emptyPortalTables()
 		dsl.insertInto(MEMBER_DB_STATE).defaultValues().execute()
-		// Stage 1's suggested grants (scripts/member-db-changes.sql, part 4a), for a login that isn't the tables' owner.
 		owner.sql(
 			"""
 			DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '$LOGIN') THEN CREATE ROLE $LOGIN LOGIN PASSWORD '$LOGIN'; END IF; END $$;
@@ -73,6 +67,6 @@ class PreflightGrantsTests(@Autowired private val preflight: Preflight, @Autowir
 		val changes = checks.of("Member database", "Stage 2 changes")
 		assertEquals(Check.Level.FAIL, changes.level)
 		assertTrue("the projects.status_valid fix" in changes.detail, changes.detail)
-		assertEquals(Check.Level.OK, checks.of("Member database", "Read grants").level) // stage 1's SELECT covers the pull's partners and project_roles
+		assertEquals(Check.Level.OK, checks.of("Member database", "Read grants").level)
 	}
 }

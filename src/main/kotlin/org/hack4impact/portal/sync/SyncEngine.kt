@@ -37,7 +37,6 @@ import tools.jackson.databind.json.JsonMapper
 import java.time.OffsetDateTime
 import java.util.UUID
 
-/** What one tool's run found. Counts are for the whole tool; details are in sync_change. */
 data class ToolRunReport(
 	val tool: Tool,
 	val runId: UUID?,
@@ -48,27 +47,15 @@ data class ToolRunReport(
 	val drift: Int = 0,
 	val unmatchedAccounts: Int = 0,
 	val missingResources: Int = 0,
-	/** Resources that exist only in the portal so far, which a real run would create first. */
 	val creates: Int = 0,
-	/** Why a real (writing) run would stop for national's confirmation: the blast-radius limit. */
 	val wouldPause: String? = null,
 	val error: String? = null,
-	/** Apply runs: changes made (or invited) and access removed. */
 	val applied: Int = 0,
 	val removed: Int = 0,
-	/** Members confirmed after accepting an invitation (Vaultwarden). */
 	val confirmed: Int = 0,
-	/** Resources of closed projects archived (or, in a dry run, to archive). */
 	val archives: Int = 0,
 )
 
-/**
- * The sync engine: resolves what access should exist, reads what each tool actually has, plans the difference, and
- * records the plan (a dry run) or hands it to [SyncApplier] (a tool out of dry run with a write adapter). Each tool runs
- * and is recorded on its own, so one failing tool doesn't stop the others. Ported from the full portal for stage 2
- * (wiki: staged-rollout-stage-2) without Notion pages or GitHub repositories, and with look-before-create: a resource
- * whose name the tool already has goes to national instead of being created ([ExistingResources]).
- */
 @Component
 class SyncEngine(
 	private val dsl: DSLContext,
@@ -88,10 +75,6 @@ class SyncEngine(
 
 	private data class ManagedResource(val id: UUID, val externalId: String)
 
-	/**
-	 * What a tool actually has. [memberAccounts] is the account behind each person's membership (to revoke it), and
-	 * [people] each person's account in the tool, matched like the adoption scan (ID, then login, then email).
-	 */
 	internal data class Actual(
 		val memberships: List<Membership>,
 		val unmatched: List<Pair<UUID, String>>,
@@ -99,27 +82,17 @@ class SyncEngine(
 		val toCreate: List<UUID>,
 		val memberAccounts: Map<Pair<UUID, UUID>, String> = emptyMap(),
 		val people: Map<UUID, ToolAccount> = emptyMap(),
-		/** Resources to archive: every project using them is closed, and no chapter uses them (Slack only). */
 		val toArchive: List<UUID> = emptyList(),
-		/** Access people have through their role in the tool (Vaultwarden owners and admins): never added, changed or removed. */
 		val implicit: Set<Pair<UUID, UUID>> = emptySet(),
-		/** Resources this run found already existing in the tool under the name the portal was about to create. */
 		val existing: List<UUID> = emptyList(),
-		/** Resources the portal doesn't touch: unmanaged, or waiting for national to decide about a name that exists. */
 		val untouched: Set<UUID> = emptySet(),
 	)
 
 
-	/**
-	 * A sync of every tool: tools whose setting is out of dry run (`tool_setting.dry_run = false`) and that have a
-	 * write adapter are changed; the rest are planned only. Every tool starts in dry run.
-	 */
 	fun run(trigger: String, tools: Set<Tool>? = null): List<ToolRunReport> = sync(trigger, tools, forceDryRun = false)
 
-	/** Plans every tool without changing any, whatever their settings (previews, the sandbox check). */
 	fun dryRun(trigger: String, tools: Set<Tool>? = null): List<ToolRunReport> = sync(trigger, tools, forceDryRun = true)
 
-	/** One sync at a time, here and in any other process on this database (review H2). */
 	private fun sync(trigger: String, tools: Set<Tool>?, forceDryRun: Boolean): List<ToolRunReport> =
 		locks.exclusive(RunLocks.SYNC) { syncNow(trigger, tools, forceDryRun) }
 
@@ -150,12 +123,8 @@ class SyncEngine(
 		}
 
 		val ofTool = { id: UUID -> resourceTool[id] == tool }
-		// A resource the tool no longer has (deleted there): nobody can be added to it, so its grants are left out rather
-		// than failing one by one into dead letters, and national gets one task for it (2026-11-09 review M3).
 		val missing = actual.missing.toSet()
 		queue.resourcesMissing(tool, missing)
-		// Grants already met by someone's role in the tool (implicit access) are left out of the plan, and so are grants
-		// to resources the portal doesn't touch (unmanaged, or waiting for national's decision about an existing name).
 		val desired = Resolution(
 			resolution.grants.filter { ofTool(it.resourceId) && (it.personId to it.resourceId) !in actual.implicit && it.resourceId !in actual.untouched && it.resourceId !in missing },
 			resolution.withheld.filter { ofTool(it.resourceId) },
@@ -165,16 +134,13 @@ class SyncEngine(
 			.fetch()
 			.filter { ofTool(it.value2()!!) }
 		val previous = records.associate { (it.value1()!! to it.value2()!!) to reasonsFrom(it.value3()) }
-		// The level the portal last applied: access is only lowered from a level the portal gave (decision 144).
 		val applied = records.mapNotNull { r -> r.value4()?.let { level -> (r.value1()!! to r.value2()!!) to Access.valueOf(level.uppercase()) } }.toMap()
 		val plan = Planner.plan(desired, actual.memberships, previous, applied)
-		// Removals a lead asked for (decision 178) aren't counted against the limit or held by it.
 		val deliberate = deliberate(plan)
 		val wouldPause = blastRadius(plan, actual.memberships, setting?.maxRemovals ?: 25, setting?.maxRemovalRatio?.toDouble() ?: 0.2, deliberate)
 
 		val writer = writers.firstOrNull { it.tool == tool }
 		if (!forceDryRun && setting?.dryRun == false && writer != null) {
-			// National confirmed these very removals recently (admin queue): the run may make them.
 			val taken = plan.removals.map { it.personId to it.resourceId }.filter { it !in deliberate } + plan.lowerings.map { it.grant.personId to it.grant.resourceId }
 			val hold = wouldPause?.takeUnless { queue.removalsConfirmed(tool, taken) }
 			return applier.apply(tool, trigger, writer, plan, actual, desired, hold, deliberate)
@@ -187,18 +153,13 @@ class SyncEngine(
 		)
 	}
 
-	/** Reads members of every resource the portal manages in this tool, mapped to people through their tool accounts. */
 	private fun readActual(adapter: ReadAdapter): Actual {
-		// Always reach the tool, even with nothing to compare yet, so bad credentials or an outage show as a failed run.
 		val accounts = adapter.accounts()
 		val accountsById = accounts.filter { it.externalId != null }.associateBy { it.externalId!! }
 		val matcher = AccountMatcher.load(dsl, adapter.tool)
 		val matched = accounts.mapNotNull { a -> a.externalId?.let { id -> matcher.match(id, a.login, a.email)?.let { it.personId to a } } }.groupBy({ it.first }, { it.second })
-		// Someone with several accounts in the tool (an old one, and the H4I one a registration created) gets access on
-		// their H4I address; otherwise the first the tool lists, so the choice doesn't change from run to run.
 		val orgEmails = dsl.select(PERSON.ID, PERSON.ORG_EMAIL).from(PERSON).where(PERSON.ID.`in`(matched.filterValues { it.size > 1 }.keys))
 			.fetch().associate { it.value1()!! to it.value2() }
-		// A deactivated account can't be given anything: someone with only that waits on themselves, like someone with none.
 		val people = matched.mapValues { (_, options) -> options.filter { it.state != AccountState.SUSPENDED } }.filterValues { it.isNotEmpty() }
 			.mapValues { (person, options) -> options.firstOrNull { o -> orgEmails[person]?.let { o.email.equals(it, ignoreCase = true) } == true } ?: options.first() }
 		val tool = adapter.tool.name.lowercase()
@@ -221,7 +182,7 @@ class SyncEngine(
 				val account = accountsById[member.accountId]
 				val person = matcher.match(member.accountId, member.login ?: account?.login, account?.email)?.personId
 				if (member.implicit) {
-					person?.let { implicit += it to resource.id } // not unmatched or drift either: it isn't the portal's to manage
+					person?.let { implicit += it to resource.id }
 				} else if (person == null) {
 					unmatched += resource.id to member.accountId
 				} else {
@@ -230,7 +191,6 @@ class SyncEngine(
 				}
 			}
 		}
-		// Portal-made resources not created in the tool yet, if a live project or the chapter uses them.
 		val wanted = dsl.select(RESOURCE.ID, RESOURCE.NAME).from(RESOURCE)
 			.where(
 				RESOURCE.TOOL.eq(tool), RESOURCE.EXTERNAL_ID.isNull, RESOURCE.ARCHIVED_AT.isNull, RESOURCE.MANAGED.eq("portal"), RESOURCE.EXISTS_IN_TOOL_AT.isNull,
@@ -239,15 +199,11 @@ class SyncEngine(
 					.or(DSL.exists(DSL.selectOne().from(CHAPTER_RESOURCE).where(CHAPTER_RESOURCE.RESOURCE_ID.eq(RESOURCE.ID)))),
 			)
 			.fetch { it.value1()!! to it.value2()!! }
-		// Look before creating: a name the tool already has is recorded once for national, not created or retried. Archived
-		// ones count: an archived Slack channel keeps its name.
 		val listing = if (wanted.isEmpty()) emptyList() else adapter.resources()
 		val existingNow = wanted.mapNotNull { (id, name) -> ExistingResources.find(adapter.tool, name, listing)?.let { id to it } }
 		existingNow.forEach { (id, found) -> existing.record(adapter.tool, id, wanted.first { it.first == id }.second, found.externalId) }
 		val toCreate = wanted.map { it.first } - existingNow.map { it.first }.toSet()
 		val untouched = scope.untouched(tool)
-		// PRD: closing a project archives its channels (registry: archiveOnClose); teams, groups and collections are only
-		// emptied. Only channels the portal created: a channel national linked was there before and stays (decision 170).
 		val toArchive = if (!tools[adapter.tool].archiveOnClose) emptyList() else dsl.select(RESOURCE.ID).from(RESOURCE)
 			.where(
 				RESOURCE.TOOL.eq(tool), RESOURCE.EXTERNAL_ID.isNotNull, RESOURCE.ARCHIVED_AT.isNull, RESOURCE.MANAGED.eq("portal"),
@@ -260,13 +216,6 @@ class SyncEngine(
 		return Actual(memberships, unmatched, missing, toCreate, memberAccounts, people, toArchive, implicit, existingNow.map { it.first }, untouched)
 	}
 
-	/**
-	 * Removals that follow from what a lead did on purpose (decision 178, 2026-11-09): the portal gave the access only
-	 * for projects, and each of those projects is now closed or the person was taken off its team. They're audited where
-	 * they were made, so the removal limit neither counts nor holds them: closing a project would otherwise always be held
-	 * (it removes its whole team). Everything else still counts: someone who stopped being active, a detached resource,
-	 * a changed audience or gate, a resolver or data fault.
-	 */
 	private fun deliberate(plan: Plan): Set<Pair<UUID, UUID>> {
 		val candidates = plan.removals.filter { r -> r.previousReasons.isNotEmpty() && r.previousReasons.all { it is Reason.ProjectMember } }
 		if (candidates.isEmpty()) return emptySet()
@@ -279,9 +228,7 @@ class SyncEngine(
 			.map { it.personId to it.resourceId }.toSet()
 	}
 
-	/** Why a writing run would pause for national: too many removals overall, or too large a share of one resource. */
 	private fun blastRadius(plan: Plan, actual: List<Membership>, maxRemovals: Int, maxRatio: Double, deliberate: Set<Pair<UUID, UUID>>): String? {
-		// Lowering someone's access counts like taking it away (decision 144).
 		val taken = plan.removals.filter { (it.personId to it.resourceId) !in deliberate }.map { it.resourceId } + plan.lowerings.map { it.grant.resourceId }
 		if (taken.size > maxRemovals) return "${taken.size} removals is over the limit of $maxRemovals"
 		val membersPerResource = actual.groupingBy { it.resourceId }.eachCount()
@@ -311,7 +258,6 @@ class SyncEngine(
 		}
 		dsl.batch(queries).execute()
 
-		// One sync record per desired grant: what should be, what is, and why. Dry runs never set applied_at.
 		val have = actual.memberships.associateBy { it.personId to it.resourceId }
 		val now = OffsetDateTime.now()
 		desired.grants.forEach { grant ->
@@ -328,7 +274,6 @@ class SyncEngine(
 				.set(SYNC_RECORD.DESIRED, "present").set(SYNC_RECORD.DESIRED_ACCESS_LEVEL, grant.access.name.lowercase())
 				.set(SYNC_RECORD.REASONS, reasonsJson(grant.reasons))
 				.set(SYNC_RECORD.ACTUAL, if (current == null) "absent" else "present")
-				// A dry run doesn't undo what an applying run learned: a dead letter, an invite waiting, a manual task (review L6).
 				.set(SYNC_RECORD.STATUS, if (inSync) DSL.inline("in_sync") else DSL.case_()
 					.`when`(SYNC_RECORD.STATUS.`in`("dead_letter", "waiting_on_member", "manual_task", "failed"), SYNC_RECORD.STATUS).else_(DSL.inline("pending")))
 				.set(SYNC_RECORD.LAST_ATTEMPT_AT, now).set(SYNC_RECORD.LAST_RUN_ID, runId)

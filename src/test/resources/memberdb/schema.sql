@@ -1,7 +1,3 @@
--- Structure of the national member database, recreated from Docs/raw/2026-10-08-member-db-schema.csv
--- (public schema only). Used as a fake import source in tests and local development.
--- Constraints are copied as they are, including NOT VALID ones and the projects.status_valid bug.
-
 CREATE TABLE academic_institutions (
 	id uuid NOT NULL DEFAULT gen_random_uuid(),
 	created_at timestamp with time zone NOT NULL DEFAULT now(),

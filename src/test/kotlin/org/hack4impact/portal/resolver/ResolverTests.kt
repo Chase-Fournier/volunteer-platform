@@ -5,7 +5,6 @@ import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Readable scenarios, one per behavior. The invariants over random worlds are in [ResolverProperties]. */
 class ResolverTests {
 
 	private var next = 0L
@@ -38,8 +37,6 @@ class ResolverTests {
 	private fun Resolution.grant(person: Person, resource: Resource) = grants.singleOrNull { it.personId == person.id && it.resourceId == resource.id }
 	private fun Resolution.withheld(person: Person, resource: Resource) = withheld.singleOrNull { it.personId == person.id && it.resourceId == resource.id }?.why
 
-	// Chapter resources --------------------------------------------------------------------------
-
 	@Test
 	fun `active chapter members get the chapter's member resources`() {
 		val ada = person()
@@ -69,8 +66,6 @@ class ResolverTests {
 		assertEquals(null, r.grant(viewer, leads))
 		assertEquals(null, r.grant(otherChapterLead, leads))
 	}
-
-	// Project resources --------------------------------------------------------------------------
 
 	@Test
 	fun `project audiences pick the whole team, one role, or the leads`() {
@@ -162,8 +157,6 @@ class ResolverTests {
 		assertEquals(WithheldReason.AwaitingAgreement(rise.id), r.withheld(ada, repo))
 	}
 
-	// Alumni and other statuses ------------------------------------------------------------------
-
 	@Test
 	fun `alumni on a live project get its repo, alumni elsewhere don't`() {
 		val rise = project()
@@ -177,7 +170,6 @@ class ResolverTests {
 				listOf(ProjectResource(rise.id, repo.id, Audience.Team, Access.WRITE)), rules = listOf(everyRepo),
 			),
 		)
-		// The rule can't raise an alumnus's repo access, and can't give them a vault outside the project.
 		assertEquals(Grant(mentor.id, repo.id, Access.WRITE, listOf(Reason.ProjectMember(rise.id))), r.grant(mentor, repo))
 		assertEquals(WithheldReason.SensitiveNeedsProject, r.withheld(mentor, vault))
 	}
@@ -223,8 +215,6 @@ class ResolverTests {
 		assertEquals(null, r.grant(gone, alumniChannel))
 	}
 
-	// Rules --------------------------------------------------------------------------------------
-
 	@Test
 	fun `rules match by title, chapter role, project role or name`() {
 		val rise = project(tags = setOf("lts"))
@@ -248,7 +238,6 @@ class ResolverTests {
 			),
 		)
 		assertEquals(setOf(director.id, lead.id, techLeadPerson.id, named.id), r.grants.map { it.personId }.toSet())
-		// Two sources merge into one grant: the strongest access wins and both reasons are listed.
 		assertEquals(Access.WRITE, r.grant(techLeadPerson, channel)?.access)
 		assertEquals(listOf(Reason.ProjectMember(rise.id), Reason.FromRule(rules[2].id)), r.grant(techLeadPerson, channel)?.reasons)
 	}
@@ -284,8 +273,6 @@ class ResolverTests {
 		val r = Resolver.resolve(world(listOf(ada, penn), resources = listOf(umdSlack, umdNotion, pennSlack), rules = listOf(rule, off)))
 		assertEquals(listOf(Grant(ada.id, umdSlack.id, Access.WRITE, listOf(Reason.FromRule(rule.id)))), r.grants)
 	}
-
-	// Guards ------------------------------------------------------------------------------------
 
 	@Test
 	fun `another chapter's resources are withheld even when a national default points at them`() {

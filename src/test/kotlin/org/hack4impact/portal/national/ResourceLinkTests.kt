@@ -46,12 +46,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/**
- * Linking existing resources by hand and chapter resources (stage 2 package 4, decision 170), on the fake Slack and
- * GitHub: what each package 4 case on the stage 2 page says it must show.
- */
 @Import(TestcontainersConfiguration::class, FakeTools::class)
-@SpringBootTest(properties = ["portal.sync.on-request=false"]) // the tests run the engine themselves
+@SpringBootTest(properties = ["portal.sync.on-request=false"])
 @AutoConfigureMockMvc
 class ResourceLinkTests(
 	@Autowired private val mvc: MockMvc,
@@ -117,21 +113,20 @@ class ResourceLinkTests(
 			.returningResult(PROJECT.ID).fetchSingle().value1()!!
 		val developer = dsl.insertInto(PROJECT_ROLE).set(PROJECT_ROLE.NAME, "Developer").returningResult(PROJECT_ROLE.ID).fetchSingle().value1()!!
 		dsl.insertInto(PROJECT_MEMBER).set(PROJECT_MEMBER.PROJECT_ID, project).set(PROJECT_MEMBER.PERSON_ID, ada).set(PROJECT_MEMBER.PROJECT_ROLE_ID, developer).execute()
-		// The project's channel from the template, not created yet; Slack already has one with that name.
 		template = dsl.insertInto(RESOURCE).set(RESOURCE.TOOL, "slack").set(RESOURCE.NAME, "umd-rise-dc").set(RESOURCE.CHAPTER_ID, umd).returningResult(RESOURCE.ID).fetchSingle().value1()!!
 		dsl.insertInto(PROJECT_RESOURCE).set(PROJECT_RESOURCE.PROJECT_ID, project).set(PROJECT_RESOURCE.RESOURCE_ID, template)
 			.set(PROJECT_RESOURCE.AUDIENCE, "team").set(PROJECT_RESOURCE.ACCESS_LEVEL, "write").execute()
 		for (fake in listOf(slack, github)) { fake.failure = null; fake.failWrites = null; fake.writes.clear(); fake.resources = emptyMap(); fake.accounts = emptyList() }
 		slack.accounts = listOf("lena", "ada", "alan").map { ToolAccount("U-$it", it, "$it@hack4impact.org", null, AccountState.ACTIVE) }
 		slack.resources = mapOf(
-			channel("C-rise", "umd-rise-dc", "U-alan", "U-stranger"), // an alumnus from an earlier semester, and an account nobody knows
+			channel("C-rise", "umd-rise-dc", "U-alan", "U-stranger"),
 			channel("C-umd", "umd", "U-lena"),
 		)
 	}
 
 	@Test
 	fun `a template name that exists is previewed, linked with the confirmed count, and then only gains people`() {
-		engine.dryRun("manual", setOf(Tool.SLACK)) // look before creating: the task, and nothing created
+		engine.dryRun("manual", setOf(Tool.SLACK))
 		call("GET", preview(template, "target=project_team&projectSlug=rise-dc")).andExpect {
 			status { isOk() }
 			jsonPath("$.resource.externalId") { value("C-rise") }
@@ -142,7 +137,7 @@ class ResourceLinkTests(
 			jsonPath("$.people[?(@.verdict == 'unknown_account')].account") { value("U-stranger") }
 		}
 		val link = { adds: Int -> call("POST", "/api/national/resources/$template/link", """{"action":"link","target":"project_team","projectSlug":"rise-dc","confirmedAdds":$adds}""") }
-		link(2).andExpect { status { isConflict() } } // not what the preview showed
+		link(2).andExpect { status { isConflict() } }
 		link(1).andExpect {
 			status { isOk() }
 			jsonPath("$.managed") { value("adopted") }
@@ -150,13 +145,12 @@ class ResourceLinkTests(
 			jsonPath("$.existsInTool") { value(false) }
 		}
 		assertEquals("done", dsl.select(ADMIN_TASK.STATUS).from(ADMIN_TASK).where(ADMIN_TASK.ACTION.eq("resource_exists")).fetchSingle().value1())
-		assertEquals(1, dsl.fetchCount(PROJECT_RESOURCE, PROJECT_RESOURCE.RESOURCE_ID.eq(template))) // the template's link is kept, not doubled
-		assertTrue(dsl.fetchExists(dsl.selectFrom("portal.event_publication").where("serialized_event LIKE '%SLACK%'"))) // a Slack run asked for
+		assertEquals(1, dsl.fetchCount(PROJECT_RESOURCE, PROJECT_RESOURCE.RESOURCE_ID.eq(template)))
+		assertTrue(dsl.fetchExists(dsl.selectFrom("portal.event_publication").where("serialized_event LIKE '%SLACK%'")))
 
 		applying("slack")
 		slackRun()
-		assertEquals(listOf("grant C-rise U-ada WRITE"), slack.writes) // Alan and the stranger stay
-		// Ada leaves: the portal takes back what it added; Alan, who was already there, keeps it.
+		assertEquals(listOf("grant C-rise U-ada WRITE"), slack.writes)
 		dsl.update(PROJECT_MEMBER).set(PROJECT_MEMBER.REMOVED_AT, OffsetDateTime.now()).execute()
 		slack.writes.clear()
 		slackRun()
@@ -168,21 +162,20 @@ class ResourceLinkTests(
 		val umdChannel = startChapterLink("#UMD")
 		call("GET", "/api/national/chapters/umd/resources").andExpect {
 			jsonPath("$[?(@.name == 'umd')].managed") { value("unmanaged") }
-			jsonPath("$[?(@.name == 'umd')].existsInTool") { value(false) } // unmanaged: nothing for the portal to do until linked
+			jsonPath("$[?(@.name == 'umd')].existsInTool") { value(false) }
 		}
 		call("GET", preview(umdChannel, "target=chapter_members")).andExpect {
-			jsonPath("$.willAdd") { value(1) } // Ada; Alan is an alumnus
+			jsonPath("$.willAdd") { value(1) }
 			jsonPath("$.people[?(@.verdict == 'already_there')].name") { value("Lena Test") }
 		}
 		call("POST", "/api/national/resources/$umdChannel/link", """{"action":"link","target":"chapter_members","confirmedAdds":1}""").andExpect { status { isOk() } }
 		assertEquals("members", dsl.select(CHAPTER_RESOURCE.AUDIENCE).from(CHAPTER_RESOURCE).where(CHAPTER_RESOURCE.RESOURCE_ID.eq(umdChannel)).fetchSingle().value1())
-		call("POST", "/api/national/chapters/umd/resources", """{"tool":"slack","name":"umd"}""").andExpect { status { isConflict() } } // linked already
+		call("POST", "/api/national/chapters/umd/resources", """{"tool":"slack","name":"umd"}""").andExpect { status { isConflict() } }
 
 		applying("slack")
-		dsl.update(RESOURCE).set(RESOURCE.MANAGED, "unmanaged").where(RESOURCE.ID.eq(template)).execute() // only the chapter channel here
+		dsl.update(RESOURCE).set(RESOURCE.MANAGED, "unmanaged").where(RESOURCE.ID.eq(template)).execute()
 		slackRun()
 		assertEquals(listOf("grant C-umd U-ada WRITE"), slack.writes)
-		// A new member is approved: added at the next sync. Ada becomes an alumna: taken out (the portal added her).
 		person("Nia", slackId = "U-nia")
 		slack.accounts = slack.accounts + ToolAccount("U-nia", "nia", "nia@hack4impact.org", null, AccountState.ACTIVE)
 		dsl.update(PERSON).set(PERSON.STATUS, "alumni").where(PERSON.ID.eq(ada)).execute()
@@ -200,13 +193,12 @@ class ResourceLinkTests(
 		slackRun()
 		slack.writes.clear()
 
-		call("DELETE", "/api/national/resources/$template?mode=detach").andExpect { status { isUnprocessableContent() } } // not linked
+		call("DELETE", "/api/national/resources/$template?mode=detach").andExpect { status { isUnprocessableContent() } }
 		call("DELETE", "/api/national/resources/$umdChannel?mode=archive").andExpect { status { isUnprocessableContent() } }
 		call("DELETE", "/api/national/resources/$umdChannel?mode=detach").andExpect { status { isNoContent() } }
 		slackRun()
-		assertEquals(listOf("revoke C-umd U-ada"), slack.writes) // Lena was there before the link: she stays
+		assertEquals(listOf("revoke C-umd U-ada"), slack.writes)
 
-		// Linked again (a detached resource may be), then unmanaged: nobody is removed, and nothing more is changed.
 		call("POST", "/api/national/resources/$umdChannel/link", """{"action":"link","target":"chapter_members","confirmedAdds":1}""").andExpect { status { isOk() } }
 		slackRun()
 		slack.writes.clear()
@@ -228,7 +220,7 @@ class ResourceLinkTests(
 		applying("slack")
 		slackRun()
 		assertEquals("create umd-rise-dc-2026", slack.writes.first())
-		assertEquals(listOf("U-alan", "U-stranger"), slack.members("C-rise").map { it.accountId }) // the old one untouched
+		assertEquals(listOf("U-alan", "U-stranger"), slack.members("C-rise").map { it.accountId })
 	}
 
 	@Test
@@ -250,7 +242,7 @@ class ResourceLinkTests(
 		val body = call("POST", "/api/national/chapters/umd/resources", """{"tool":"github","externalId":"umd-rise-dc"}""").andReturn().response.contentAsString
 		val team = UUID.fromString(Regex("\"id\":\"([^\"]+)\"").find(body)!!.groupValues[1])
 
-		call("GET", preview(team, "target=project_team&projectSlug=rise-dc")).andExpect { jsonPath("$.willAdd") { value(0) } } // Ada hasn't signed
+		call("GET", preview(team, "target=project_team&projectSlug=rise-dc")).andExpect { jsonPath("$.willAdd") { value(0) } }
 		call("POST", "/api/national/resources/$team/link", """{"action":"link","target":"project_team","projectSlug":"rise-dc","confirmedAdds":0}""").andExpect { status { isOk() } }
 		assertEquals(true, dsl.select(PROJECT_RESOURCE.REQUIRES_AGREEMENT).from(PROJECT_RESOURCE).where(PROJECT_RESOURCE.RESOURCE_ID.eq(team)).fetchSingle().value1())
 		dsl.update(PROJECT_MEMBER).set(PROJECT_MEMBER.AGREEMENT_STATUS, "signed").execute()
@@ -273,7 +265,6 @@ class ResourceLinkTests(
 			jsonPath("$.detail") { value(org.hamcrest.Matchers.containsString("invite the portal's Slack app")) }
 		}
 
-		// C-rise already belongs to another portal resource.
 		dsl.insertInto(RESOURCE).set(RESOURCE.TOOL, "slack").set(RESOURCE.NAME, "umd-rise-dc-old").set(RESOURCE.EXTERNAL_ID, "C-rise").set(RESOURCE.MANAGED, "adopted").set(RESOURCE.CHAPTER_ID, umd).execute()
 		call("POST", "/api/national/resources/$template/link", """{"action":"link","target":"project_team","projectSlug":"rise-dc","confirmedAdds":1}""").andExpect { status { isConflict() } }
 		assertNull(dsl.select(RESOURCE.EXTERNAL_ID).from(RESOURCE).where(RESOURCE.ID.eq(template)).fetchSingle().value1())

@@ -11,7 +11,6 @@ import org.jooq.meta.jaxb.Target
 import org.testcontainers.postgresql.PostgreSQLContainer
 import org.testcontainers.utility.DockerImageName
 
-/** Usage: JooqCodegen <migrations dir> <output dir>. Run through `./gradlew generateJooq`. */
 fun main(args: Array<String>) {
 	val (migrations, output) = args
 	PostgreSQLContainer(DockerImageName.parse("postgres:17")).use { pg ->

@@ -11,16 +11,6 @@ import org.hack4impact.portal.resolver.Access
 import org.hack4impact.portal.resolver.Tool
 import tools.jackson.databind.JsonNode
 
-/**
- * Changes Vaultwarden collections (build plan step 9, wiki decision 101) over the web API as the service admin.
- * Resources are collections, by ID; each member's access is set on the collection itself (READ = read only,
- * WRITE = can edit, ADMIN = can manage). Someone not in the organization is invited by email straight into the
- * collection; once they accept, [confirmPending] confirms them (shares the organization key), after which they
- * see the collection's items.
- *
- * Collection names and confirmation need the organization key, unlocked with the service admin's master password
- * ([VaultwardenCrypto]); it's only unlocked when one of those is needed.
- */
 class VaultwardenWriteAdapter(
 	private val baseUrl: String,
 	private val organizationId: String,
@@ -42,7 +32,7 @@ class VaultwardenWriteAdapter(
 		if (member == null) {
 			val email = account.email ?: return GrantResult.WAITING
 			val invite = mapOf(
-				"emails" to listOf(email), "groups" to emptyList<String>(), "type" to 2, // a plain user
+				"emails" to listOf(email), "groups" to emptyList<String>(), "type" to 2,
 				"collections" to listOf(entry(resourceId, access)), "permissions" to emptyMap<String, Any>(),
 			)
 			http.postJson("$org/users/invite", invite, headers())
@@ -61,11 +51,9 @@ class VaultwardenWriteAdapter(
 		try {
 			http.delete("$org/collections/$resourceId", headers())
 		} catch (e: NotFound) {
-			// Already gone.
 		}
 	}
 
-	/** Confirms members who accepted an invitation and can reach a portal-managed collection. Returns how many. */
 	override fun confirmPending(managedResourceIds: Set<String>): Int {
 		val accepted = http.get("$org/users?includeCollections=true", headers()).body.path("data")
 			.filter { it.path("status").asInt() == 1 && it.path("collections").any { c -> c.text("id") in managedResourceIds } }
@@ -77,10 +65,6 @@ class VaultwardenWriteAdapter(
 		return accepted.size
 	}
 
-	/**
-	 * Replaces a collection's member list with [change] applied to it. The update takes the whole collection, so its
-	 * encrypted name, external ID and groups are sent back as they are.
-	 */
 	private fun updateUsers(collection: String, change: (List<Map<String, Any?>>) -> List<Map<String, Any?>>) {
 		val details = http.get("$org/collections/$collection/details", headers()).body
 		val users = http.get("$org/collections/$collection/users", headers()).body.let { if (it.has("data")) it.path("data") else it }.toList().map(::entryOf)
@@ -99,7 +83,6 @@ class VaultwardenWriteAdapter(
 		"hidePasswords" to node.path("hidePasswords").asBoolean(), "manage" to node.path("manage").asBoolean(),
 	)
 
-	/** The organization key, from the service admin's account (wiki decision 101). Internal for preflight's check. */
 	internal fun unlock(): SymmetricKey {
 		val email = http.get("$baseUrl/api/accounts/profile", headers()).body.text("email")!!
 		val prelogin = http.postJson("$baseUrl/identity/accounts/prelogin", mapOf("email" to email)).body

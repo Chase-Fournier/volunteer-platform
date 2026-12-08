@@ -40,10 +40,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
-/**
- * The way to the member database, which a test can cut: the app connects here and is passed on to the real one.
- * [down] refuses new connections and drops the open ones, as a stopped database does.
- */
 class Gate(private val host: String, private val targetPort: Int) {
 	private val open = ConcurrentHashMap.newKeySet<Socket>()
 	private var server = listen(0)
@@ -76,11 +72,6 @@ class Gate(private val host: String, private val targetPort: Int) {
 	}
 }
 
-/**
- * A member-database outage (2026-11-09 review M5): while it can't be reached no write counts as failed, however long
- * it lasts, and everything goes out once it's back. And someone long off a team, whose record the member database
- * has since deleted, doesn't hold up the project's write.
- */
 @Import(TestcontainersConfiguration::class)
 @SpringBootTest
 class MemberDbOutageTests(
@@ -102,7 +93,7 @@ class MemberDbOutageTests(
 			registry.add("portal.member-db.username") { db.username }
 			registry.add("portal.member-db.password") { db.password }
 			registry.add("portal.member-db.write") { "true" }
-			registry.add("portal.member-db.connect-timeout") { "1s" } // an attempt during the outage gives up quickly
+			registry.add("portal.member-db.connect-timeout") { "1s" }
 		}
 
 		val ADA: UUID = UUID.fromString("50000000-0000-0000-0000-000000000001")
@@ -112,7 +103,6 @@ class MemberDbOutageTests(
 		val ENGINEER: UUID = UUID.fromString("80000000-0000-0000-0000-000000000001")
 	}
 
-	/** Straight to the member database, past the gate. */
 	private val memberDb by lazy { MemberDbFixture.writable.let { JdbcClient.create(org.springframework.jdbc.datasource.DriverManagerDataSource(it.url, it.username, it.password)) } }
 	private val system = Viewer(null, "system", "System", true, emptyMap())
 	private lateinit var umd: UUID
@@ -124,7 +114,6 @@ class MemberDbOutageTests(
 	private fun personWrite(id: UUID) = dsl.selectFrom(MEMBER_DB_WRITE).where(MEMBER_DB_WRITE.PERSON_ID.eq(id)).fetchSingle()
 	private fun projectWrite(id: UUID) = dsl.selectFrom(MEMBER_DB_PROJECT_WRITE).where(MEMBER_DB_PROJECT_WRITE.PROJECT_ID.eq(id)).fetchSingle()
 
-	/** The worker's next round, with every wait between tries already over. */
 	private fun nextRound(): Int {
 		dsl.update(MEMBER_DB_WRITE).setNull(MEMBER_DB_WRITE.NEXT_TRY_AT).execute()
 		dsl.update(MEMBER_DB_PROJECT_WRITE).setNull(MEMBER_DB_PROJECT_WRITE.NEXT_TRY_AT).execute()
@@ -143,7 +132,7 @@ class MemberDbOutageTests(
 		MemberDbFixture.resetWritable()
 		dsl.emptyPortalTables()
 		dsl.insertInto(MEMBER_DB_STATE).defaultValues().execute()
-		assertEquals("completed", pull.pull(force = true).status) // chapters, volunteers, partners and project roles come in
+		assertEquals("completed", pull.pull(force = true).status)
 		umd = portalId(CHAPTER, UMD)
 		dsl.update(MEMBER_DB_STATE).set(MEMBER_DB_STATE.DRY_RUN, false).set(MEMBER_DB_STATE.PAUSED, false).set(MEMBER_DB_STATE.PROJECTS_ENABLED, true).execute()
 	}
@@ -168,7 +157,7 @@ class MemberDbOutageTests(
 				assertEquals("pending", state, "round $round: the person's write")
 				assertEquals(0, attempts, "round $round: an unreachable database isn't a try")
 				assertNotNull(lastError)
-				assertNotNull(nextTryAt) // and it waits before the next try, as after any failure
+				assertNotNull(nextTryAt)
 			}
 			with(projectWrite(project)) {
 				assertEquals("pending", state, "round $round: the project's write")
@@ -179,7 +168,6 @@ class MemberDbOutageTests(
 		assertEquals(0L, count("SELECT count(*) FROM volunteers WHERE id = ?", nia))
 
 		gate.up()
-		// The connection pool takes a moment to notice: the worker's later rounds get through.
 		val until = System.currentTimeMillis() + 30_000
 		while ((personWrite(nia).state != "done" || projectWrite(project).state != "done") && System.currentTimeMillis() < until) nextRound()
 		assertEquals("done", personWrite(nia).state)
@@ -198,7 +186,6 @@ class MemberDbOutageTests(
 		nextRound()
 		assertEquals(2L, count("SELECT count(*) FROM project_assignments WHERE project_engagement_id = ?", project))
 
-		// Alan leaves the team; later the member database deletes his record; then the project changes again.
 		projects.removeMember(umd, record(project), portalId(PERSON, ALAN), system)
 		nextRound()
 		memberDb.sql("UPDATE volunteers SET deleted_at = now() WHERE id = ?").param(ALAN).update()
@@ -206,8 +193,7 @@ class MemberDbOutageTests(
 		nextRound()
 
 		assertEquals("done", projectWrite(project).state, projectWrite(project).lastError)
-		// National's preview says who was left out and why.
 		assertContains(projectWriter.planProject(project, preview = true).notes.joinToString(), "1 former team members have no record")
-		assertEquals(1L, count("SELECT count(*) FROM project_engagements WHERE id = ? AND status = 'paused'", project)) // the change went through
+		assertEquals(1L, count("SELECT count(*) FROM project_engagements WHERE id = ? AND status = 'paused'", project))
 	}
 }

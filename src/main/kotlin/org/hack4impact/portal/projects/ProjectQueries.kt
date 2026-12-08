@@ -25,13 +25,11 @@ import org.jooq.impl.DSL
 import org.springframework.stereotype.Component
 import java.util.UUID
 
-/** Reads for the projects screens (stage 2, from the full portal's; no Notion pages, repositories or national projects). */
 @Component
 class ProjectQueries(
 	private val dsl: DSLContext, private val worlds: WorldLoader, private val activity: ProjectActivity,
 	private val links: org.hack4impact.portal.adapters.ToolLinks,
 ) {
-	/** Who could join the team: the chapter's active members and alumni not on it yet (PRD: alumni can join). */
 	fun candidates(chapterId: UUID, projectId: UUID): List<TeamCandidate> {
 		val notOnTeam = DSL.notExists(DSL.selectOne().from(PROJECT_MEMBER).where(PROJECT_MEMBER.PROJECT_ID.eq(projectId), PROJECT_MEMBER.PERSON_ID.eq(PERSON.ID), PROJECT_MEMBER.REMOVED_AT.isNull))
 		val eligible = PERSON.DELETED_AT.isNull.and(PERSON.STATUS.`in`("active", "alumni", "removal_requested")).and(notOnTeam)
@@ -63,7 +61,6 @@ class ProjectQueries(
 			}
 	}
 
-	/** [canEditTeam]: may change who's on the team (chapter leads, and the project's own leads). */
 	fun detail(chapterId: UUID, project: ProjectRecord, canEdit: Boolean, canEditTeam: Boolean = canEdit): ProjectDetail {
 		val id = project.id!!
 		val term = project.termId?.let { t -> dsl.select(TERM.SEASON, TERM.YEAR).from(TERM).where(TERM.ID.eq(t)).fetchOne()?.let { termLabel(it.value1(), it.value2()?.toInt()) } }
@@ -88,7 +85,6 @@ class ProjectQueries(
 			}
 			.sortedWith(compareBy({ !it.isLead }, { it.name }))
 
-		// Who would get each resource. A draft project is previewed as if it were active.
 		val loaded = worlds.load().world
 		val asIfActive = project.status == "draft"
 		val world = if (!asIfActive) loaded else loaded.copy(projects = loaded.projects.map { if (it.id == id) it.copy(status = ProjectStatus.ACTIVE) else it })
@@ -141,7 +137,6 @@ class ProjectQueries(
 			asIfActive = asIfActive,
 		)
 
-		// The latest run of each tool (a dry run's plan, or what an applying run did), limited to this project's resources.
 		val latest = dsl.selectFrom(SYNC_RUN).orderBy(SYNC_RUN.STARTED_AT.desc()).limit(500).fetch().filter { it.tool != null }.distinctBy { it.tool }
 		val modes = latest.associate { it.id!! to it.mode!! }
 		val planned = if (resourceIds.isEmpty() || latest.isEmpty()) emptyList() else dsl.select(
@@ -184,7 +179,6 @@ class ProjectQueries(
 			.where(CHAPTER.ID.eq(chapterId)).orderBy(TERM.STARTS_ON.desc())
 			.fetch { TermOption(it.value1()!!, termLabel(it.value2(), it.value3()?.toInt())!!) }
 
-	/** The chapter's resources, for attaching one to another project (PRD: resources can be shared across projects). */
 	fun chapterResources(chapterId: UUID): List<ChapterResourceOption> {
 		val projects = dsl.select(PROJECT_RESOURCE.RESOURCE_ID, PROJECT.NAME).from(PROJECT_RESOURCE).join(PROJECT).on(PROJECT.ID.eq(PROJECT_RESOURCE.PROJECT_ID))
 			.where(PROJECT.CHAPTER_ID.eq(chapterId)).fetch().groupBy({ it.value1()!! }, { it.value2()!! })

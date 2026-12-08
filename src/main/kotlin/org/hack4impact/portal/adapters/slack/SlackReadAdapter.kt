@@ -17,11 +17,6 @@ import org.hack4impact.portal.resolver.Tool
 import tools.jackson.databind.JsonNode
 import java.time.Duration
 
-/**
- * Reads one Slack workspace with a bot token: users (deactivated ones as SUSPENDED, bots left out), public and
- * private channels the bot can see (archived included, for adoption), and channel members. Slack has no
- * per-member channel roles in its API, so every member is WRITE.
- */
 class SlackReadAdapter(
 	private val baseUrl: String,
 	private val token: () -> String,
@@ -30,7 +25,6 @@ class SlackReadAdapter(
 ) : ReadAdapter {
 	override val tool = Tool.SLACK
 
-	/** Bots (the portal's own app among them) seen by the last [accounts] read: not members to match or report (review L8). */
 	@Volatile
 	private var bots: Set<String> = setOf("USLACKBOT")
 
@@ -56,7 +50,6 @@ class SlackReadAdapter(
 			.filterNot { it.asString() in bots }
 			.map { ResourceMember(it.asString(), Access.WRITE) }
 
-	/** Follows Slack's cursor pagination; Slack reports most errors as HTTP 200 with ok=false. */
 	private fun pages(method: String, field: String): List<JsonNode> {
 		val items = mutableListOf<JsonNode>()
 		var cursor = ""
@@ -72,11 +65,9 @@ class SlackReadAdapter(
 
 }
 
-/** Slack answers most errors with HTTP 200 and ok=false; this maps its codes onto the adapters' errors. */
 internal fun slackError(tool: Tool, method: String, code: String): AdapterException = when (code) {
 	"invalid_auth", "not_authed", "account_inactive", "token_revoked", "token_expired", "missing_scope" ->
 		AuthFailed(tool, "$method: $code")
-	// One channel the app may not change: that change fails, not the whole run (review M1).
 	"no_permission" -> Rejected(tool, "$method: no_permission")
 	"ratelimited" -> RateLimited(tool, Duration.ofSeconds(60))
 	"channel_not_found" -> NotFound(tool, method)

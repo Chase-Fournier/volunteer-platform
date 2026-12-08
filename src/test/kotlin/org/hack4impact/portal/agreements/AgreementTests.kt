@@ -40,7 +40,6 @@ import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Q52: the document applicants sign through Documenso during registration, against a fake Documenso (envelope API v2). */
 @Import(TestcontainersConfiguration::class)
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -88,7 +87,6 @@ class AgreementTests(
 	private fun stubJson(path: String, body: String, method: String = "GET") =
 		server.stubFor((if (method == "GET") get(urlPathEqualTo(path)) else post(urlPathEqualTo(path))).willReturn(aResponse().withHeader("Content-Type", "application/json").withBody(body)))
 
-	/** An envelope as Documenso returns it: one signer, one PDF. */
 	private fun envelope(id: String, status: String, signing: String = "NOT_SIGNED", rejection: String? = null) = stubJson(
 		"/api/v2/envelope/$id",
 		"""{"id":"$id","status":"$status","externalId":null,"completedAt":${if (status == "COMPLETED") "\"2026-10-14T12:00:00.000Z\"" else "null"},
@@ -127,7 +125,7 @@ class AgreementTests(
 		}
 		json("/api/apply/me/agreements/volunteer", "{}", cookie = cookie).andExpect { jsonPath("$.url") { value("${server.baseUrl()}/sign/tok-env-1") } }
 		val use = server.allServeEvents.first { it.request.url == "/api/v2/envelope/use" }.request.bodyAsString
-		assertTrue("\"distributionMethod\":\"NONE\"" in use) // signed right away; no email
+		assertTrue("\"distributionMethod\":\"NONE\"" in use)
 		assertTrue("/apply?signed=volunteer" in use)
 		assertTrue("grace@umd.edu" in use)
 
@@ -137,9 +135,9 @@ class AgreementTests(
 			jsonPath("$.missing") { value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItem("the Volunteer agreement"))) }
 		}
 		val ada = person("Grace")
-		agreements.attach(registration, ada) // what approval does
+		agreements.attach(registration, ada)
 		assertEquals(1, dsl.fetchCount(AGREEMENT, AGREEMENT.PERSON_ID.eq(ada), AGREEMENT.STATUS.eq("signed")))
-		json("/api/apply/me/agreements/volunteer", "{}", cookie = cookie).andExpect { status { isConflict() } } // already signed
+		json("/api/apply/me/agreements/volunteer", "{}", cookie = cookie).andExpect { status { isConflict() } }
 	}
 
 	@Test
@@ -152,15 +150,14 @@ class AgreementTests(
 		assertEquals("sent", status())
 		mvc.post("/api/webhooks/documenso") { contentType = MediaType.APPLICATION_JSON; content = hook; header("X-Documenso-Secret", SECRET) }.andExpect { status { isAccepted() } }
 		val until = System.currentTimeMillis() + 10_000
-		while (status() != "signed" && System.currentTimeMillis() < until) Thread.sleep(100) // handled after the request, in the background
+		while (status() != "signed" && System.currentTimeMillis() < until) Thread.sleep(100)
 		assertEquals("signed", status())
 
 		val id = dsl.select(AGREEMENT.ID).from(AGREEMENT).fetchSingle().value1()
 		mvc.get("/api/agreements/$id/pdf") { with(signedIn("lena@hack4impact.org")) }.andExpect { status { isOk() }; content { contentType(MediaType.APPLICATION_PDF) } }
 		mvc.get("/api/agreements/$id/pdf") { with(signedIn("nora@hack4impact.org")) }.andExpect { status { isOk() } }
-		mvc.get("/api/agreements/$id/pdf") { with(signedIn("vic@hack4impact.org")) }.andExpect { status { isForbidden() } } // a viewer
+		mvc.get("/api/agreements/$id/pdf") { with(signedIn("vic@hack4impact.org")) }.andExpect { status { isForbidden() } }
 
-		// Once approved, it's on the member's own page, and they can download it.
 		mvc.get("/api/agreements/$id/pdf") { with(signedIn("grace@hack4impact.org")) }.andExpect { status { isForbidden() } }
 		agreements.attach(registration, person("Grace"))
 		mvc.get("/api/me/home") { with(signedIn("grace@hack4impact.org")) }.andExpect {
@@ -187,11 +184,11 @@ class AgreementTests(
 		stubJson("/api/v2/envelope/tmpl-volunteer-2", """{"id":"tmpl-volunteer-2","type":"TEMPLATE","status":"DRAFT","recipients":[{"id":9,"role":"SIGNER","email":"","token":"x","signingStatus":"NOT_SIGNED"}],"envelopeItems":[]}""")
 		json("/api/national/agreement-templates", """{"kind":"volunteer","name":"Volunteer agreement","documensoTemplateId":"missing"}""", as_ = "lena@hack4impact.org").andExpect { status { isForbidden() } }
 		json("/api/national/agreement-templates", """{"kind":"volunteer","name":"Volunteer agreement","documensoTemplateId":"missing"}""", as_ = "nora@hack4impact.org").andExpect { status { isBadRequest() } }
-		json("/api/national/agreement-templates", """{"kind":"nda","name":"NDA","documensoTemplateId":"tmpl-volunteer-2"}""", as_ = "nora@hack4impact.org").andExpect { status { isBadRequest() } } // project agreements came with stage 2
+		json("/api/national/agreement-templates", """{"kind":"nda","name":"NDA","documensoTemplateId":"tmpl-volunteer-2"}""", as_ = "nora@hack4impact.org").andExpect { status { isBadRequest() } }
 		json("/api/national/agreement-templates", """{"kind":"volunteer","name":"Volunteer agreement 2027","documensoTemplateId":"https://sign.example/t/tmpl-volunteer-2"}""", as_ = "nora@hack4impact.org")
 			.andExpect {
 				status { isOk() }
-				jsonPath("$.templates[?(@.active == true)].documensoTemplateId") { value("tmpl-volunteer-2") } // pasted as a link
+				jsonPath("$.templates[?(@.active == true)].documensoTemplateId") { value("tmpl-volunteer-2") }
 				jsonPath("$.templates[?(@.active == true)].version") { value(2) }
 				jsonPath("$.sending") { value(true) }
 			}

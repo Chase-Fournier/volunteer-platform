@@ -30,35 +30,27 @@ import tools.jackson.databind.json.JsonMapper
 import java.time.OffsetDateTime
 import java.util.UUID
 
-/** The member database integration as national sees it (wiki: staged-rollout). */
 data class MemberDbStatus(
-	/** MEMBER_DB_URL is set. */
 	val configured: Boolean,
-	/** The write switch (PORTAL_MEMBERDB_WRITE): without it nothing is written, whatever is set here. */
 	val writeSwitch: Boolean,
-	/** Pulls on a schedule (PORTAL_MEMBERDB_PULL). */
 	val scheduledPull: Boolean,
 	val dryRun: Boolean,
 	val paused: Boolean,
 	val pauseReason: String?,
 	val lastPullAt: OffsetDateTime?,
-	/** completed, unchanged or failed. */
 	val lastPullStatus: String?,
 	val lastPullError: String?,
 	val waiting: List<MemberDbWriteRow>,
 	val failed: List<MemberDbWriteRow>,
 	val drift: List<MemberDbDriftRow>,
-	/** Stage 2: project and leadership writes are on (beside the switches above). Off: queued and previewable, not written. */
 	val projectsEnabled: Boolean = false,
 	val projectWrites: List<MemberDbQueueRow> = emptyList(),
 	val leadershipWrites: List<MemberDbQueueRow> = emptyList(),
 )
 
-/** A project or chapter-lead write waiting or failed: [id] is the project's or the chapter role's; [waitingOn] whose own record must be written first. */
 data class MemberDbQueueRow(
 	val id: UUID,
 	val name: String,
-	/** pending or failed. */
 	val state: String,
 	val requestedAt: OffsetDateTime,
 	val attempts: Int,
@@ -69,16 +61,12 @@ data class MemberDbQueueRow(
 
 data class MemberDbWriteRow(val personId: UUID, val name: String, val requestedAt: OffsetDateTime, val attempts: Int, val nextTryAt: OffsetDateTime?, val lastError: String?)
 
-/** [field] as `table.column` (`volunteers.email`); [since] when it was first seen. */
 data class MemberDbDriftRow(val personId: UUID, val name: String, val field: String, val portalValue: String?, val memberDbValue: String?, val since: OffsetDateTime)
 
-/** Leaving dry run needs the write switch; pausing needs a reason. [projectsEnabled]: left out, unchanged (stage 2). */
 data class MemberDbChange(val dryRun: Boolean, val paused: Boolean, val reason: String? = null, val projectsEnabled: Boolean? = null)
 
-/** What a project or chapter-lead write would send: [fields] as `table.column`, [notes] what's left out and why, [waitingOn] who goes first. */
 data class MemberDbWritePreview(val fields: Map<String, String?>, val notes: List<String>, val waitingOn: List<String>)
 
-/** What would be written for one person: [fields] as `table.column`, [notes] what's left out and why. */
 data class MemberDbPreview(val newVolunteer: Boolean, val fields: Map<String, String?>, val notes: List<String>)
 
 @RestController
@@ -119,13 +107,11 @@ class MemberDbController(
 			.set(MEMBER_DB_STATE.DRY_RUN, change.dryRun).set(MEMBER_DB_STATE.PAUSED, change.paused).set(MEMBER_DB_STATE.PAUSE_REASON, if (change.paused) reason else null)
 			.set(MEMBER_DB_STATE.PROJECTS_ENABLED, enabled)
 			.execute()
-		// Turned on: every open chapter lead and co-lead is queued once (decision 171's backfill).
 		val backfilled = if (enabled && !wasEnabled) writes.requestAllLeadership() else 0
 		audit(viewer, "member_db.settings", mapOf("dryRun" to change.dryRun, "paused" to change.paused, "reason" to reason, "projectsEnabled" to enabled, "leadsQueued" to backfilled))
 		return status()
 	}
 
-	/** Pulls now, even if nothing seems to have changed. */
 	@PostMapping("/pull")
 	fun pullNow(@AuthenticationPrincipal user: OidcUser): PullResult {
 		val viewer = national(user)
@@ -134,7 +120,6 @@ class MemberDbController(
 		return pull.pull(force = true)
 	}
 
-	/** Puts a failed write back in line, with a fresh count. */
 	@PostMapping("/writes/{personId}/retry")
 	fun retry(@AuthenticationPrincipal user: OidcUser, @PathVariable personId: UUID): MemberDbStatus {
 		val viewer = national(user)
@@ -156,7 +141,6 @@ class MemberDbController(
 		return MemberDbPreview(plan.newVolunteer, plan.fields, plan.notes)
 	}
 
-	/** Stage 2: what a project's write would send now. */
 	@GetMapping("/projects/{id}/preview")
 	fun previewProject(@AuthenticationPrincipal user: OidcUser, @PathVariable id: UUID): MemberDbWritePreview {
 		national(user)
@@ -173,7 +157,6 @@ class MemberDbController(
 		audit(viewer, "member_db.retry_project", mapOf("project" to id.toString()))
 	}
 
-	/** Stage 2: what a chapter lead's write would send now. */
 	@GetMapping("/leadership/{chapterRoleId}/preview")
 	fun previewLeadership(@AuthenticationPrincipal user: OidcUser, @PathVariable chapterRoleId: UUID): MemberDbWritePreview {
 		national(user)
@@ -190,7 +173,6 @@ class MemberDbController(
 		audit(viewer, "member_db.retry_leadership", mapOf("chapterRole" to chapterRoleId.toString()))
 	}
 
-	/** A preview: who it waits for instead of what it sends, and a conflict as 409 with its reason. */
 	private fun preview(plan: () -> MemberDbWritePreview): MemberDbWritePreview {
 		if (!memberDb.configured) throw ResponseStatusException(HttpStatus.CONFLICT, "The member database isn't configured on this server (MEMBER_DB_URL)")
 		return try {

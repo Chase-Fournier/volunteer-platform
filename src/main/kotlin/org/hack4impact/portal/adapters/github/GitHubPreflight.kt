@@ -10,11 +10,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProp
 import org.springframework.stereotype.Component
 import java.io.File
 
-/**
- * Preflight for GitHub (stage 2, package 8's plan): the App installation's Members permission, from the permissions
- * GitHub lists when it issues an installation token. Reading needs Members: read; changing (with the write switch)
- * Members: read and write. Repository permissions aren't needed (repositories are stage 4).
- */
 @Component
 @ConditionalOnBooleanProperty("portal.adapters.github.enabled")
 class GitHubPreflight(private val adapters: AdapterProperties, private val http: HttpJson = HttpJson(Tool.GITHUB)) : ToolPreflight {

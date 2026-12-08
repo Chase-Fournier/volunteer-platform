@@ -11,20 +11,11 @@ import org.hack4impact.portal.resolver.Access
 import org.hack4impact.portal.resolver.Tool
 import java.time.Duration
 
-/**
- * Changes Google groups (build plan step 9) through the Directory API, as the delegated admin with
- * [GoogleServiceAccountToken.WRITE_SCOPES]. Resources are groups, by address. ADMIN is a group manager; READ and
- * WRITE are members. Groups take any address, so someone without a Workspace account is added by email.
- *
- * With [groupScope] set, only matching groups are created or changed (decisions 61 and 69): the sandbox shares
- * the real hack4impact.org Workspace.
- */
 class GoogleWriteAdapter(
 	private val baseUrl: String,
 	private val token: () -> String,
 	private val groupScope: Regex? = null,
 	private val http: HttpJson = HttpJson(Tool.GOOGLE),
-	/** A new group takes a moment before its members can be changed; wait this long between tries, [settleTries] times. */
 	private val settle: Duration = Duration.ofSeconds(5),
 	private val settleTries: Int = 6,
 	private val sleep: (Duration) -> Unit = { Thread.sleep(it.toMillis()) },
@@ -53,17 +44,12 @@ class GoogleWriteAdapter(
 				http.postJson("$directory/groups/$group/members", member + ("role" to role), headers())
 			} catch (e: Rejected) {
 				if (e.status != 409) throw e
-				// Already a member: make sure the role is right.
 				http.putJson("$directory/groups/$group/members/${HttpJson.encode(member.values.single())}", mapOf("role" to role), headers())
 			}
 		}
 		return GrantResult.DONE
 	}
 
-	/**
-	 * Google answers "not found" for a group's members for a while after the group is created. Wait and try again;
-	 * if it's still not there, report it as temporary, so the sync retries later instead of giving up.
-	 */
 	private fun settling(groupEmail: String, call: () -> Unit) {
 		repeat(settleTries) {
 			try {
@@ -84,7 +70,6 @@ class GoogleWriteAdapter(
 		try {
 			http.delete("$directory/groups/${HttpJson.encode(resourceId)}/members/${HttpJson.encode(accountId)}", headers())
 		} catch (e: NotFound) {
-			// Not a member: nothing to remove.
 		}
 		return GrantResult.DONE
 	}
@@ -94,7 +79,6 @@ class GoogleWriteAdapter(
 		try {
 			http.delete("$directory/groups/${HttpJson.encode(resourceId)}", headers())
 		} catch (e: NotFound) {
-			// Already gone.
 		}
 	}
 

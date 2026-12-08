@@ -2,20 +2,6 @@ package org.hack4impact.portal.resolver
 
 import java.util.UUID
 
-/**
- * Works out who should have what: a pure function from a [World] to grants with reasons (build plan step 3).
- *
- * Access comes from three places: chapter resources (active members, or leads), project resources
- * (members of live projects, by audience) and rules (including national defaults). Every candidate then
- * passes the same guards, which hold whatever the configuration says:
- * - applicants and removed people get nothing; archived resources go to nobody;
- * - people pending removal keep everything an active member has until national confirms;
- * - a chapter's resources only reach that chapter's members;
- * - repos and vault collections only reach non-active people through a live project they're on;
- * - agreement-gated resources wait for the signature: from a project, that project's agreement; from a
- *   chapter resource or rule, the agreement of every live project that gates the resource.
- * Candidates that fail a guard are reported as [Withheld], unless the person gets the resource another way.
- */
 object Resolver {
 
 	private val LIVE = setOf(ProjectStatus.ACTIVE, ProjectStatus.PAUSED)
@@ -58,7 +44,6 @@ object Resolver {
 
 	private sealed interface Verdict {
 		data object Accept : Verdict
-		/** Not granted and not worth reporting: nobody needs telling that an applicant has no access. */
 		data object Drop : Verdict
 		data class Withhold(val why: WithheldReason) : Verdict
 	}
@@ -74,8 +59,6 @@ object Resolver {
 			else -> Verdict.Accept
 		}
 	}
-
-	// Sources of access ---------------------------------------------------------------------------
 
 	private fun chapterCandidates(ix: Index): List<Candidate> = buildList {
 		for (cr in ix.world.chapterResources) {
@@ -155,10 +138,6 @@ object Resolver {
 		}.distinct()
 	}
 
-	/**
-	 * The status that decides access. Removal is only requested, not confirmed, so a person pending removal
-	 * keeps what an active member has until national confirms (wiki decision 54).
-	 */
 	private val Person.accessStatus
 		get() = if (status == PersonStatus.REMOVAL_REQUESTED) PersonStatus.ACTIVE else status
 
@@ -170,7 +149,6 @@ object Resolver {
 		is Reason.NationalDefault -> "5 $ruleId"
 	}
 
-	/** Lookups built once per resolve. Members of non-live projects are left out everywhere. */
 	private class Index(val world: World) {
 		val people = world.people.associateBy { it.id }
 		val resources = world.resources.associateBy { it.id }
@@ -185,7 +163,6 @@ object Resolver {
 			.groupBy({ it.resourceId }, { it.projectId })
 			.mapValues { it.value.toSet() }
 
-		/** The first live project that gates [resource] behind an agreement [person] hasn't signed, if any. */
 		fun unsignedGate(resource: Resource, person: Person): UUID? =
 			gatedBy[resource.id].orEmpty().sorted().firstOrNull { (it to person.id) !in signed }
 

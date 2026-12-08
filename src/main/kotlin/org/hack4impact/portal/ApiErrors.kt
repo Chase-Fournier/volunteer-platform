@@ -7,13 +7,6 @@ import org.springframework.http.ProblemDetail
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 
-/**
- * Errors the services raise without an HTTP status, answered in words instead of a bare 500 (code review L1): a state
- * check that failed (approving twice) or a race on unique data (two chapters with one code) is a conflict, a bad
- * argument a bad request. Only the portal's own checks get that (`check`, `require` and `error` are inline, so the
- * exception's top frame is portal code); the same exceptions from a library or the framework are bugs, answered with
- * a 500 and logged with their stack trace (second review L1).
- */
 @RestControllerAdvice
 class ApiErrors {
 	private val log = LoggerFactory.getLogger(javaClass)

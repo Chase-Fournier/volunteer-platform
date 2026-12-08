@@ -15,7 +15,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
-/** The sync cases of the full portal's `ReviewFixTests` (2026-10-13 code reviews): recovery, triggers, one run at a time. */
 @Import(TestcontainersConfiguration::class)
 @SpringBootTest(properties = ["portal.sync.on-request=false"])
 class SyncRecoveryTests(
@@ -39,7 +38,7 @@ class SyncRecoveryTests(
 		assertEquals("failed", dsl.select(SYNC_RUN.STATUS).from(SYNC_RUN).where(SYNC_RUN.ID.eq(cut)).fetchSingle().value1())
 		assertEquals("completed", dsl.select(SYNC_RUN.STATUS).from(SYNC_RUN).where(SYNC_RUN.ID.eq(finished)).fetchSingle().value1())
 		assertEquals(before + 1, requested())
-		assertEquals(0, recovery.recover()) // nothing cut short: no extra sync
+		assertEquals(0, recovery.recover())
 		assertEquals(before + 1, requested())
 	}
 
@@ -49,7 +48,6 @@ class SyncRecoveryTests(
 			dsl.insertInto(SYNC_RUN).set(SYNC_RUN.TOOL, "slack").set(SYNC_RUN.MODE, "dry_run").set(SYNC_RUN.TRIGGER, trigger).set(SYNC_RUN.STATUS, "completed").execute()
 		}
 		assertEquals(SyncTriggers.ALL.size, dsl.fetchCount(SYNC_RUN))
-		// One the database would refuse fails where it's asked for, not later in the background.
 		assertFailsWith<IllegalArgumentException> { syncs.request("typo") }
 	}
 

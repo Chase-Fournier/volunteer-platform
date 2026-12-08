@@ -33,7 +33,6 @@ class GoogleReadAdapterTests : WireMockContract() {
 		})
 		paged("$dir/groups?customer=my_customer", "groups", sandbox.resources.keys.map { """{"id":"g","email":"${it.externalId}","name":"${it.name}"}""" })
 		for ((group, members) in sandbox.resources) {
-			// A nested group is a member too; the adapter leaves it out.
 			paged("$dir/groups/${HttpJson.encode(group.externalId)}/members", "members", members.map {
 				"""{"id":"${it.accountId}","email":${str(it.login)},"type":"USER","role":"${if (it.access == Access.ADMIN) "MANAGER" else "MEMBER"}"}"""
 			} + """{"id":"999","type":"GROUP","role":"MEMBER"}""")
@@ -41,7 +40,6 @@ class GoogleReadAdapterTests : WireMockContract() {
 		return GoogleReadAdapter(server.baseUrl(), "my_customer", ou, { token }, pageSize = 2)
 	}
 
-	/** Pages of two, linked with Google's nextPageToken. */
 	private fun paged(path: String, field: String, items: List<String>) {
 		val first = path + (if ('?' in path) "&" else "?") + "maxResults=2"
 		val pages = pagesOf(items)

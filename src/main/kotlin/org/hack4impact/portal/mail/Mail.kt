@@ -23,22 +23,15 @@ import java.io.File
 import java.util.Base64
 import java.util.UUID
 
-/** Sends one plain-text email. */
 fun interface MailSender {
 	fun send(to: String, subject: String, text: String)
 }
 
-/**
- * [mode]: `gmail` (production: the Gmail API as [from], through the Google service account with the gmail.send
- * scope, decision 109), `smtp` (Mailpit in development and staging, `spring.mail.*`), or `log` (tests and quick
- * local runs). [logBodies] prints whole messages in log mode, codes and links included: local development only.
- */
 @ConfigurationProperties("portal.mail")
 data class MailProperties(val mode: String = "log", val from: String = "noreply@hack4impact.org", val logBodies: Boolean = false)
 
 @Configuration(proxyBeanMethods = false)
 class MailConfiguration {
-	/** Not named `mailSender`: Spring Boot's own JavaMailSender has that name once `spring.mail.host` is set (smtp mode). */
 	@Bean
 	fun portalMailSender(properties: MailProperties, adapters: AdapterProperties, smtp: ObjectProvider<JavaMailSender>): MailSender {
 		val log = LoggerFactory.getLogger(MailSender::class.java)
@@ -62,7 +55,6 @@ class MailConfiguration {
 	}
 }
 
-/** Sends through the Gmail API as [from] (a real hack4impact.org mailbox), impersonated by the service account. */
 class GmailMailSender(
 	private val from: String,
 	private val token: () -> String,
@@ -81,18 +73,11 @@ class GmailMailSender(
 	}
 }
 
-/**
- * Sends an email and records that it was sent (never the body), so failures are visible and auditable. Inside a
- * transaction it waits for the commit: nothing goes out for a change that rolled back, and no lock is held while
- * it sends (code review M8).
- */
 @Component
 class Mailer(private val sender: MailSender, private val dsl: DSLContext, private val transactions: PlatformTransactionManager) {
 	private val log = LoggerFactory.getLogger(javaClass)
 
-	/** Returns whether it was sent; true when it waits for the transaction to commit. */
 	fun send(email: Email, to: String, registration: UUID? = null, person: UUID? = null): Boolean {
-		// Only a real transaction is waited for: a NOT_SUPPORTED listener has synchronization but nothing to commit.
 		if (!TransactionSynchronizationManager.isSynchronizationActive() || !TransactionSynchronizationManager.isActualTransactionActive()) {
 			return deliver(email, to, registration, person)
 		}
@@ -110,7 +95,6 @@ class Mailer(private val sender: MailSender, private val dsl: DSLContext, privat
 		} catch (e: Exception) {
 			log.warn("Email {} to {} failed: {}", email.template, to, e.message); e.message ?: e.javaClass.simpleName
 		}
-		// A transaction of its own: after a commit, the finished one can't take more writes.
 		TransactionTemplate(transactions).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }.executeWithoutResult {
 			dsl.insertInto(EMAIL_MESSAGE).set(EMAIL_MESSAGE.TO_ADDRESS, to).set(EMAIL_MESSAGE.TEMPLATE, email.template).set(EMAIL_MESSAGE.SUBJECT, email.subject)
 				.set(EMAIL_MESSAGE.STATUS, if (error == null) "sent" else "failed").set(EMAIL_MESSAGE.ERROR, error?.take(500))
@@ -123,7 +107,6 @@ class Mailer(private val sender: MailSender, private val dsl: DSLContext, privat
 
 data class Email(val template: String, val subject: String, val text: String)
 
-/** The portal's emails, in plain text (PRD: emails for codes, claim links, approval, decline and account setup). */
 object Emails {
 	fun code(chapter: String, code: String) = Email(
 		"email_code", "Your Hack4Impact code: $code",
@@ -163,7 +146,6 @@ object Emails {
 		},
 	)
 
-	/** Stage 2 (decision 131, without drafts): after a project change, each member whose projects or access changed gets one summary. */
 	fun accessSummary(name: String, chapter: String, joins: List<String>, leaves: List<String>, gains: List<String>, loses: List<String>, afterAgreement: List<String>, link: String, agreementReady: Boolean = true) = Email(
 		"access_summary", "Your $chapter projects and access",
 		buildString {
@@ -172,7 +154,6 @@ object Emails {
 			if (leaves.isNotEmpty()) append("\nYou're no longer on: ${leaves.joinToString(", ")}\n")
 			if (gains.isNotEmpty()) append("\nYou now get:\n${gains.joinToString("\n") { "  - $it" }}\n")
 			if (afterAgreement.isNotEmpty()) {
-				// Package 6 review R1: no promise of an email that won't come.
 				append(if (agreementReady) "\nOnce you sign the project agreement (Documenso emails it to you):\n" else "\nOnce national sets up the project agreement and you sign it:\n")
 				append("${afterAgreement.joinToString("\n") { "  - $it" }}\n")
 			}
@@ -181,7 +162,6 @@ object Emails {
 		},
 	)
 
-	/** Stage 2: a project agreement still unsigned after a week, to the project's leads (else the chapter's). */
 	fun agreementOverdue(lead: String, person: String, project: String, days: Long) = Email(
 		"agreement_overdue", "$person hasn't signed the $project agreement",
 		"Hi $lead,\n\n$person was sent the project agreement for $project $days days ago and hasn't signed it yet. " +
@@ -189,7 +169,6 @@ object Emails {
 			"You may want to check in with them.",
 	)
 
-	/** Stage 2: a project agreement declined, with the reason given. It isn't sent again unless they're removed and added back. */
 	fun agreementDeclined(lead: String, person: String, project: String, reason: String?) = Email(
 		"agreement_declined", "$person declined the $project agreement",
 		"Hi $lead,\n\n$person declined the project agreement for $project" + (reason?.let { ":\n\n  $it\n\n" } ?: ".\n\n") +
@@ -202,5 +181,4 @@ object Emails {
 	)
 }
 
-/** A Google account created for a new member. */
 data class NewAccount(val userId: String, val email: String, val temporaryPassword: String)

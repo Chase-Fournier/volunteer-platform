@@ -37,15 +37,6 @@ import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/**
- * Who may call what, for every endpoint: each one is listed under a rule below and called as every kind of person.
- * Whoever the rule leaves out must be refused, and a signed-out caller gets 401. A new endpoint fails
- * [every endpoint has a rule here] until it's added to [RULES], so none ships without its access being decided.
- *
- * People the rule allows are only checked on GETs (the write flows have their own tests): a refused write changes
- * nothing, so one seeded database serves the whole table. Request bodies are made from `openapi.json`, so a refusal
- * is the access check's and not a body that couldn't be read.
- */
 @Import(TestcontainersConfiguration::class)
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -55,38 +46,26 @@ class EndpointPermissionTests(
 	@Autowired @Qualifier("requestMappingHandlerMapping") private val mappings: RequestMappingHandlerMapping,
 ) {
 	private enum class Who(val email: String) {
-		/** Signed in with an H4I Google account the portal has no person for. */
 		STRANGER("stranger@hack4impact.org"),
-		/** A member of UMD without a role. */
 		MEMBER("rudy@hack4impact.org"),
-		/** The member whose agreement is seeded. */
 		SIGNER("ada@hack4impact.org"),
 		VIEWER("vic@hack4impact.org"),
-		/** A lead, but of Georgia Tech: every chapter path below is UMD's. */
 		OTHER_CHAPTER_LEAD("gus@hack4impact.org"),
-		/** Leads the project in the paths, with no chapter role. */
 		PROJECT_LEAD("pia@hack4impact.org"),
-		/** Leads another UMD project. */
 		OTHER_PROJECT_LEAD("otto@hack4impact.org"),
 		CO_LEAD("cole@hack4impact.org"),
 		LEAD("lena@hack4impact.org"),
 		NATIONAL("nora@hack4impact.org"),
 	}
 
-	/** [allowed]: who gets past the access check. [refusal]: what everyone else signed in gets. [open]: no sign-in needed. */
 	private enum class Rule(val allowed: Set<Who>, val refusal: Int = 403, val open: Boolean = false, val applicant: Boolean = false) {
 		PUBLIC(Who.entries.toSet(), open = true),
-		/** Its own check: Documenso's shared secret. */
 		WEBHOOK(emptySet(), open = true),
-		/** The applicant API before a session: the join page, codes, claim and roster links. */
 		APPLY_OPEN(emptySet(), open = true, applicant = true),
-		/** The applicant API with the applicant's cookie, which no Google sign-in stands in for. */
 		APPLY_SESSION(emptySet(), applicant = true),
 		SIGNED_IN(Who.entries.toSet()),
-		/** Only the agreement's own person, and to anyone else it doesn't exist. */
 		OWN_AGREEMENT(setOf(Who.SIGNER), refusal = 404),
 		AGREEMENT_PDF(setOf(Who.SIGNER, Who.CO_LEAD, Who.LEAD, Who.NATIONAL)),
-		/** A lead or co-lead of any chapter, or national. */
 		ANY_LEAD(setOf(Who.OTHER_CHAPTER_LEAD, Who.CO_LEAD, Who.LEAD, Who.NATIONAL)),
 		CHAPTER_READ(setOf(Who.VIEWER, Who.CO_LEAD, Who.LEAD, Who.NATIONAL)),
 		CHAPTER_MANAGE(setOf(Who.CO_LEAD, Who.LEAD, Who.NATIONAL)),
@@ -97,11 +76,6 @@ class EndpointPermissionTests(
 
 	private val json = JsonMapper.builder().build()
 
-	/**
-	 * The CSRF token as the frontend gets it: the cookie from any GET, sent back as a header. Not the test library's
-	 * `csrf()`, which swaps the app's cookie store for its own for the rest of the run, and other tests that share this
-	 * app instance check that cookie. Null only when an earlier test already made that swap: then `csrf()` it is.
-	 */
 	private val xsrf: Cookie? by lazy { mvc.perform(request(HttpMethod.GET, "/api/status")).andReturn().response.getCookie("XSRF-TOKEN") }
 	private val spec: JsonNode = json.readTree(Files.readString(Path.of("openapi.json")))
 	private lateinit var ada: UUID
@@ -137,7 +111,6 @@ class EndpointPermissionTests(
 		val techLead = dsl.insertInto(PROJECT_ROLE).set(PROJECT_ROLE.NAME, "Tech Lead").set(PROJECT_ROLE.IS_LEAD, true).returningResult(PROJECT_ROLE.ID).fetchSingle().value1()!!
 		val rise = project(umd, "RISE DC", "rise-dc", person("Pia", umd), techLead)
 		project(umd, "Other", "other", person("Otto", umd), techLead)
-		// Ada's signed project agreement, with its PDF.
 		val template = dsl.fetchSingle(
 			"INSERT INTO portal.agreement_template (kind, name, documenso_template_id, version) VALUES ('project', 'Project', 'tmpl', 1) RETURNING id",
 		).get(0, UUID::class.java)
@@ -147,7 +120,6 @@ class EndpointPermissionTests(
 		dsl.execute("INSERT INTO portal.agreement_pdf (agreement_id, position, content, sha256) VALUES (?, 0, ?, 'x')", agreement, "%PDF".toByteArray())
 	}
 
-	/** "GET /api/chapters/{code}" for each of the app's own controller methods. */
 	private fun endpoints(): Set<String> = mappings.handlerMethods
 		.filter { (_, handler) -> handler.beanType.name.startsWith("org.hack4impact.portal") }
 		.flatMap { (info, _) -> info.methodsCondition.methods.flatMap { method -> info.pathPatternsCondition!!.patternValues.map { "$method $it" } } }
@@ -170,7 +142,6 @@ class EndpointPermissionTests(
 		val write = method != "GET"
 		assertEquals(if (rule.open) null else 401, call(method, pattern, null).takeIf { it == 401 || !rule.open }, "$endpoint signed out")
 		if (rule.open && rule != Rule.WEBHOOK) assertTrue(call(method, pattern, null) !in setOf(401, 403), "$endpoint should need no sign-in")
-		// Writes need the CSRF token, whoever asks (the webhook is the exception: Documenso can't send one).
 		if (write && rule != Rule.WEBHOOK) assertEquals(403, call(method, pattern, Who.NATIONAL.takeUnless { rule.applicant }, csrf = false), "$endpoint without a CSRF token")
 		if (rule.applicant || rule == Rule.WEBHOOK) return
 		for (who in Who.entries) {
@@ -179,7 +150,6 @@ class EndpointPermissionTests(
 		}
 	}
 
-	/** The status of one call, with the path's placeholders filled in and a body that fits the endpoint's schema. */
 	private fun call(method: String, pattern: String, who: Who?, csrf: Boolean = true): Int {
 		val operation = spec.path("paths").path(pattern).path(method.lowercase())
 		val path = pattern
@@ -197,7 +167,6 @@ class EndpointPermissionTests(
 		return mvc.perform(builder).andReturn().response.status
 	}
 
-	/** A value that fits an OpenAPI schema: every property filled, so Kotlin's required fields are there. */
 	private fun sample(schema: JsonNode): Any? {
 		schema.path("\$ref").takeIf { it.isString }?.let { return sample(spec.path("components").path("schemas").path(it.asString().substringAfterLast('/'))) }
 		schema.path("enum").takeIf { it.isArray && !it.isEmpty }?.let { return it[0].asString() }

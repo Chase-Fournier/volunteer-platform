@@ -9,10 +9,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/**
- * From the full portal's, trimmed to what exists in stage 2 package 3. Each tool's adapter item adds its case to
- * "every adapter is created from environment variables with the documented names".
- */
 class AdapterWiringTests {
 	private val runner = ApplicationContextRunner().withUserConfiguration(AdapterConfiguration::class.java)
 
@@ -24,7 +20,6 @@ class AdapterWiringTests {
 		}
 	}
 
-	/** Sets properties the way the vault delivers them: as environment variables. */
 	private fun env(vararg vars: Pair<String, String>) = runner.withInitializer { ctx ->
 		ctx.environment.propertySources.addFirst(org.springframework.core.env.SystemEnvironmentPropertySource("systemEnvironment", vars.toMap()))
 	}
@@ -33,14 +28,13 @@ class AdapterWiringTests {
 	fun `each tool's adapters are created from environment variables with the documented names`() {
 		env("PORTAL_ADAPTERS_SLACK_ENABLED" to "true", "PORTAL_ADAPTERS_SLACK_BOTTOKEN" to "xoxb-test").run { ctx ->
 			assertEquals(setOf(Tool.SLACK), ctx.getBeansOfType(ReadAdapter::class.java).values.map { it.tool }.toSet())
-			assertTrue(ctx.getBeansOfType(WriteAdapter::class.java).isEmpty()) // reading only, without the write switch
+			assertTrue(ctx.getBeansOfType(WriteAdapter::class.java).isEmpty())
 		}
 		env("PORTAL_ADAPTERS_SLACK_ENABLED" to "true", "PORTAL_ADAPTERS_SLACK_BOTTOKEN" to "xoxb-test", "PORTAL_ADAPTERS_SLACK_WRITE" to "true").run { ctx ->
 			assertEquals(setOf(Tool.SLACK), ctx.getBeansOfType(WriteAdapter::class.java).values.map { it.tool }.toSet())
 		}
 	}
 
-	/** A service-account key Google's library parses (the token is only fetched when first used). */
 	private val googleKey: String by lazy {
 		val key = java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair().private.encoded
 		val pem = "-----BEGIN PRIVATE KEY-----\n" + java.util.Base64.getMimeEncoder().encodeToString(key) + "\n-----END PRIVATE KEY-----\n"

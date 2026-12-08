@@ -1,5 +1,3 @@
-// Signed-in black-box checks of the stage 1 API, written from docs/API.md. Runs in a browser tab on the API's origin,
-// after Google sign-in, as a national admin who also leads UMD. Phases share state on window.bb.
 window.bb = window.bb || { results: [], state: {} };
 (() => {
   const bb = window.bb;
@@ -21,9 +19,8 @@ window.bb = window.bb || { results: [], state: {} };
     const { api, check, has, state } = bb;
     const ts = Date.now().toString(36);
     state.ts = ts;
-    await api('GET', '/api/status'); // sets XSRF-TOKEN
+    await api('GET', '/api/status');
 
-    // ---- 6.2 Signed-in members
     let r = await api('GET', '/api/me');
     check('me: 200 with email, name, personId, nationalAdmin, chapters', r.status === 200 && has(r.json, ['email', 'name', 'personId', 'nationalAdmin', 'chapters']), r);
     state.me = r.json || {};
@@ -38,7 +35,6 @@ window.bb = window.bb || { results: [], state: {} };
     r = await api('GET', '/api/tools');
     check('tools: slack, google, github, notion, vaultwarden in order', r.status === 200 && JSON.stringify(r.json.map(t => t.key)) === '["slack","google","github","notion","vaultwarden"]' && r.json.every((t, i) => t.order === i + 1 && t.name), r);
 
-    // ---- 6.3 Chapters
     r = await api('GET', '/api/chapters/umd');
     check('chapter: overview fields', r.status === 200 && has(r.json, ['id', 'code', 'name', 'status', 'role', 'stats', 'registrationLink']) && has(r.json.stats, ['activeMembers', 'alumni', 'waitingApplications', 'leads']), r);
     check('chapter: registrationLink ends with /umd', r.json && /\/umd$/.test(r.json.registrationLink), r.json);
@@ -55,7 +51,6 @@ window.bb = window.bb || { results: [], state: {} };
     check('registrations: 200, an array', r.status === 200 && Array.isArray(r.json), r);
     check('registrations: no claims and no unsent applications listed', (r.json || []).every(x => x.kind !== 'claim' && x.status !== 'started'), r.json);
 
-    // Settings
     r = await api('GET', '/api/chapters/umd/registration-settings');
     state.settings = r.json;
     check('settings: fields', r.status === 200 && has(r.json, ['questions', 'googleDomain', 'googleOrgUnit', 'applicationsOpen', 'applicationUrl', 'canEditQuestions', 'canEditAccounts']), r);
@@ -77,9 +72,8 @@ window.bb = window.bb || { results: [], state: {} };
     check('settings: unchanged questions keep their ids', r.status === 200 && JSON.stringify(r.json.questions.map(q => q.id)) === JSON.stringify(ids), r.json);
     check('settings: applicationsOpen left out leaves the switch', r.json && r.json.applicationsOpen === true, r.json);
     check('settings: every kind in the docs is accepted', (await put({ questions: ['text', 'long_text', 'yes_no'].map(kind => ({ label: kind, kind, options: [], required: false })) })).status === 200, 'a documented kind was refused');
-    await put({ questions }); // optional questions, so the applicant phase can send a form
+    await put({ questions });
 
-    // Roster
     const roster = csv => api('POST', '/api/chapters/umd/roster', { csv });
     r = await api('GET', '/api/chapters/umd/roster');
     check('roster: 200, an array', r.status === 200 && Array.isArray(r.json), r);
@@ -97,7 +91,6 @@ window.bb = window.bb || { results: [], state: {} };
     r = await roster(`first_name,last_name,school_email\nRosa,Smith,${state.rosterEmail.toUpperCase()}`);
     check('roster: an address with an open invite is skipped, in any case', r.status === 200 && r.json.invited === 0 && /is already invited/.test(r.json.skipped[0] || ''), r.json && { invited: r.json.invited, skipped: r.json.skipped });
 
-    // ---- 6.5 National
     r = await api('GET', '/api/national/queue');
     check('queue: 200, an array', r.status === 200 && Array.isArray(r.json), r);
     const none = '00000000-0000-4000-8000-000000000000';
@@ -168,7 +161,6 @@ window.bb = window.bb || { results: [], state: {} };
     r = await api('POST', `/api/national/agreement-templates/${none}/deactivate`);
     check('templates: 404 "No such template"', r.status === 404 && r.json.detail === 'No such template', r);
 
-    // ---- 6.4 Projects
     r = await api('GET', '/api/project-roles');
     state.roles = r.json || [];
     check('project roles: 200, a list', r.status === 200 && Array.isArray(r.json), r);
@@ -222,13 +214,11 @@ window.bb = window.bb || { results: [], state: {} };
     r = await api('PUT', `/api/chapters/umd/projects/${slug}`, { name: 'Renamed', tags: [] });
     check('projects: a closed project can\'t change (409)', r.status === 409, r);
 
-    // ---- CSRF
     r = await api('POST', '/api/chapters/umd/roster', { csv: 'x' }, { noCsrf: true });
     check('csrf: a signed-in write without the token is 403', r.status === 403, r);
     return bb.summary();
   };
 
-  // One applicant at a time (one cookie): send a code first, read it from Mailpit, then call this.
   bb.sendCode = async email => (await bb.api('POST', '/api/apply/chapters/umd/code', { email })).status;
   bb.startApplicant = async (email, code, first) => {
     const { api, check } = bb;

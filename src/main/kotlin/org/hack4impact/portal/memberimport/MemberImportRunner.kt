@@ -32,10 +32,6 @@ data class MemberImportProperties(
 	data class MemberDb(val url: String = "", val username: String = "", val password: String = "")
 }
 
-/**
- * Runs one member-DB import and exits. Start with the `import` profile:
- * `./gradlew bootRun --args='--spring.profiles.active=import'`.
- */
 @Component
 @ConditionalOnBooleanProperty("portal.import.enabled")
 class MemberImportRunner(
@@ -102,7 +98,6 @@ class MemberImportRunner(
 
 }
 
-/** The member DB is never written to: connections are read-only at both the driver and the server. */
 internal fun readOnly(db: MemberImportProperties.MemberDb) = DriverManagerDataSource(db.url, db.username, db.password).apply {
 	setConnectionProperties(
 		Properties().apply {

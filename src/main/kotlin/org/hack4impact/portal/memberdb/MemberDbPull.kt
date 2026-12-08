@@ -15,16 +15,8 @@ import tools.jackson.databind.json.JsonMapper
 import java.time.OffsetDateTime
 import java.util.UUID
 
-/** One pull: [status] completed, unchanged (nothing new since the last one) or failed. */
 data class PullResult(val status: String, val counts: Map<String, Int> = emptyMap(), val drift: Int = 0, val error: String? = null)
 
-/**
- * Pulls the member database into the portal (wiki: staged-rollout, decision 162): the importer brings in what the
- * member database owns and new volunteers (as claimable records), never overwriting a record its person confirmed;
- * then each person the portal wrote is compared with what it wrote, and a field changed there is reported as drift
- * (Q49), not taken. Every [MemberDbProperties.pullInterval] when `PORTAL_MEMBERDB_PULL` is set, and not while paused.
- * Nothing is read when no table changed: each table's row count and newest change are compared first.
- */
 @Component
 class MemberDbPull(
 	private val dsl: DSLContext,
@@ -44,7 +36,6 @@ class MemberDbPull(
 		if (result.status != "unchanged") log.info("Member database pull: {}", result)
 	}
 
-	/** Pulls now; [force]: even when nothing seems to have changed. */
 	fun pull(force: Boolean = false): PullResult {
 		val result = try {
 			val signature = signature()
@@ -72,7 +63,6 @@ class MemberDbPull(
 		return result
 	}
 
-	/** Each table's row count and newest change (academic_terms and project_roles have no updated_at: their newest row). */
 	internal fun signature(): String = memberDb.jdbc.sql(
 		"""
 		SELECT string_agg(t || ':' || n || ':' || coalesce(m::text, ''), ',' ORDER BY t) FROM (
@@ -93,10 +83,6 @@ class MemberDbPull(
 			.onConflict(MEMBER_DB_STATE.ID).doUpdate().set(MEMBER_DB_STATE.SIGNATURE, signature).execute()
 	}
 
-	/**
-	 * Compares what the portal last wrote for each person with the member database now. A difference is drift: kept
-	 * (first seen, last seen) until the two agree again or the portal writes the person again. Returns how many.
-	 */
 	fun checkDrift(): Int {
 		val written = dsl.select(MEMBER_DB_WRITE.PERSON_ID, MEMBER_DB_WRITE.WRITTEN).from(MEMBER_DB_WRITE).where(MEMBER_DB_WRITE.WRITTEN.isNotNull).fetch()
 			.associate { it.value1()!! to json.readTree(it.value2()!!.data()).properties().associate { (k, v) -> k to (if (v.isNull) null else v.asString()) } }
@@ -122,11 +108,6 @@ class MemberDbPull(
 		return found + deletedThere(now)
 	}
 
-	/**
-	 * People whose volunteer the member database soft-deleted (Q49, 2026-10-15): reported as [DELETED], not acted on. The
-	 * import skips deleted volunteers, so the portal keeps the person as they were; national decides (remove them here,
-	 * or have the member database restore the record). Cleared once it's restored or the person is removed.
-	 */
 	private fun deletedThere(now: OffsetDateTime): Int {
 		val deleted = memberDb.jdbc.sql("SELECT id, deleted_at::date::text FROM volunteers WHERE deleted_at IS NOT NULL")
 			.query { rs, _ -> rs.getObject(1, UUID::class.java) to rs.getString(2) }.list().toMap()
@@ -144,7 +125,6 @@ class MemberDbPull(
 		return people.size
 	}
 
-	/** Reads one volunteer's values: for an account key, whether the written account is still theirs. */
 	private fun current(volunteer: UUID, profile: UUID?): (String, String?) -> String? {
 		val db = memberDb.jdbc
 		val row = db.sql("SELECT first_name, last_name, preferred_name, email, org_email, chapter_id::text, status, type FROM volunteers WHERE id = ?")
@@ -160,7 +140,6 @@ class MemberDbPull(
 			when (table) {
 				"volunteers" -> row[column]
 				"academic_profiles" -> profileRow[column]
-				// The account the portal wrote, if it's still theirs; else what they have for that tool now.
 				"accounts" -> accounts.filter { it.first == column }.map { it.second }
 					.let { theirs -> theirs.firstOrNull { it.equals(portal, ignoreCase = true) } ?: theirs.joinToString(", ").ifEmpty { null } }
 				else -> null
@@ -172,7 +151,6 @@ class MemberDbPull(
 		const val DELETED = "volunteers.deleted_at"
 	}
 
-	/** Spaces (char columns) and the case of addresses don't count as changes. */
 	private fun same(key: String, portal: String?, there: String?): Boolean {
 		val a = portal?.trim()?.ifEmpty { null }
 		val b = there?.trim()?.ifEmpty { null }

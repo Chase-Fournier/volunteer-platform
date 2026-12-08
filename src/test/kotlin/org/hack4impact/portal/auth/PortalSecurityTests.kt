@@ -26,7 +26,6 @@ import java.time.Instant
 import java.util.UUID
 import kotlin.test.assertEquals
 
-/** Build plan step 5 finish line: a lead signs in and sees only their chapter. Real security filters, real Postgres. */
 @Import(TestcontainersConfiguration::class)
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -63,7 +62,7 @@ class PortalSecurityTests(
 		person("Alan", null, status = "alumni", chapter = umd)
 		person("Gus", "gus@hack4impact.org", chapter = gt)
 		person("Nora", "nora@hack4impact.org").let { dsl.insertInto(NATIONAL_ADMIN).set(NATIONAL_ADMIN.PERSON_ID, it).execute() }
-		person("Rudy", "rudy@hack4impact.org", chapter = umd) // member without a role
+		person("Rudy", "rudy@hack4impact.org", chapter = umd)
 		dsl.insertInto(TOOL_ACCOUNT).set(TOOL_ACCOUNT.PERSON_ID, member).set(TOOL_ACCOUNT.TOOL, "slack").set(TOOL_ACCOUNT.EXTERNAL_ID, "U1").execute()
 	}
 
@@ -78,7 +77,7 @@ class PortalSecurityTests(
 		}
 		mvc.get("/api/chapters/umd") { with(signedIn("lena@hack4impact.org")) }.andExpect {
 			status { isOk() }
-			jsonPath("$.stats.activeMembers") { value(3) } // Lena, Ada, Rudy
+			jsonPath("$.stats.activeMembers") { value(3) }
 			jsonPath("$.stats.alumni") { value(1) }
 			jsonPath("$.stats.waitingApplications") { value(0) }
 			jsonPath("$.stats.leads") { value(1) }
@@ -93,7 +92,7 @@ class PortalSecurityTests(
 		val body = mvc.get("/api/chapters/umd/members") { with(signedIn("lena@hack4impact.org")) }.andExpect {
 			status { isOk() }
 			jsonPath("$.length()") { value(4) }
-			jsonPath("$[0].name") { value("Lena Test") } // leads first
+			jsonPath("$[0].name") { value("Lena Test") }
 			jsonPath("$[0].chapterRole") { value("lead") }
 			jsonPath("$[?(@.name == 'Ada Test')].accounts[0].tool") { value("slack") }
 			jsonPath("$[?(@.name == 'Ada Test')].email") { value("ada@hack4impact.org") }
@@ -126,7 +125,6 @@ class PortalSecurityTests(
 
 	@Test
 	fun `there is no web app here, only the API`() {
-		// The frontend is a separate app (portal.frontend-url); the old app routes are gone.
 		for (path in listOf("/", "/index.html", "/me", "/chapters/umd/members", "/national", "/join/umd", "/claim/t", "/apply")) {
 			mvc.get(path).andExpect { status { isNotFound() } }
 		}
@@ -137,7 +135,7 @@ class PortalSecurityTests(
 		val cookie = mvc.get("/api/me") { with(signedIn("lena@hack4impact.org")) }.andReturn().response.getCookie("XSRF-TOKEN")
 		assert(cookie != null && !cookie.isHttpOnly) { "the app must be able to read the XSRF-TOKEN cookie" }
 		mvc.post("/logout") { with(signedIn("lena@hack4impact.org")) }.andExpect { status { isForbidden() } }
-		mvc.post("/logout") { with(signedIn("lena@hack4impact.org")); with(csrf()) }.andExpect { redirectedUrl("http://localhost:8080/") } // back to the frontend
+		mvc.post("/logout") { with(signedIn("lena@hack4impact.org")); with(csrf()) }.andExpect { redirectedUrl("http://localhost:8080/") }
 	}
 
 	@Test
@@ -168,7 +166,6 @@ class PortalSecurityTests(
 		val user = DefaultOidcUser(emptyList(), OidcIdToken("t", Instant.now(), Instant.now().plusSeconds(60), mapOf("sub" to "g-123", "email" to "Lena@hack4impact.org")))
 		viewers.linkGoogleAccount(user)
 		assertEquals("g-123", dsl.select(TOOL_ACCOUNT.EXTERNAL_ID).from(TOOL_ACCOUNT).where(TOOL_ACCOUNT.TOOL.eq("google")).fetchSingle().value1())
-		// Even if the Google account's email later changes, the ID still finds Lena.
 		val renamed = DefaultOidcUser(emptyList(), OidcIdToken("t", Instant.now(), Instant.now().plusSeconds(60), mapOf("sub" to "g-123", "email" to "lena.new@hack4impact.org")))
 		assertEquals(mapOf(umd to "lead"), viewers.of(renamed).chapterRoles)
 	}

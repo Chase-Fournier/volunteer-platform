@@ -32,30 +32,24 @@ import tools.jackson.databind.json.JsonMapper
 import java.time.OffsetDateTime
 import java.util.UUID
 
-/** A chapter's resource as national sees it: whether the portal manages it, what it's linked to, whether the tool has the name. */
 data class NationalResource(
 	val id: UUID,
 	val tool: String,
 	val name: String,
 	val externalId: String?,
-	/** portal (the portal made it), adopted (national linked an existing one), unmanaged (left alone). */
 	val managed: String,
-	/** project_team, chapter_members or chapter_leads; null = linked to nothing. */
 	val target: String?,
 	val projectSlug: String?,
 	val access: String?,
-	/** The tool already has its name and national hasn't decided yet (link, rename or unmanaged). */
 	val existsInTool: Boolean,
 )
 
 data class LinkedResource(val tool: String, val name: String, val externalId: String)
 
-/** [verdict]: already_there (should have it and has it), will_add, kept (has it, not in the target), unknown_account (no portal person). */
 data class LinkPerson(val personId: UUID?, val account: String, val name: String?, val verdict: String)
 
 data class LinkPreviewResult(val resource: LinkedResource, val people: List<LinkPerson>, val willAdd: Int)
 
-/** [action]: link, rename or unmanaged. [target] and [confirmedAdds] for link; [newName] for rename. */
 data class LinkDecision(
 	val action: String,
 	val target: String? = null,
@@ -65,14 +59,8 @@ data class LinkDecision(
 	val newName: String? = null,
 )
 
-/** One of [name] or [externalId]: an existing channel, group or team the portal doesn't know yet. */
 data class StartLink(val tool: String, val name: String? = null, val externalId: String? = null)
 
-/**
- * National links existing channels, groups and teams to projects and chapters (wiki: staged-rollout-stage-2, decision
- * 170): previews who a link would add and keep, then links, renames the portal's, or leaves it unmanaged. A linked
- * resource only gains people: everyone already in it stays, since the portal removes only what it gave.
- */
 @Component
 class ResourceLinks(
 	private val dsl: DSLContext,
@@ -111,7 +99,6 @@ class ResourceLinks(
 		}
 	}
 
-	/** Records a resource national names in a tool, unmanaged until national decides, ready to preview. */
 	@Transactional
 	fun start(code: String, input: StartLink, viewer: Viewer): NationalResource {
 		val chapter = chapter(code)
@@ -124,7 +111,6 @@ class ResourceLinks(
 		if (dsl.fetchExists(RESOURCE, RESOURCE.TOOL.eq(tool.key()), RESOURCE.EXTERNAL_ID.eq(found.externalId))) {
 			throw ResponseStatusException(HttpStatus.CONFLICT, "${found.name} is already linked to a portal resource")
 		}
-		// Started already and not decided: the same row, not a second one.
 		dsl.selectFrom(RESOURCE).where(RESOURCE.TOOL.eq(tool.key()), RESOURCE.FOUND_EXTERNAL_ID.eq(found.externalId), RESOURCE.EXTERNAL_ID.isNull, RESOURCE.CHAPTER_ID.eq(chapter.id))
 			.fetchOne()?.let { existing -> return list(code).first { it.id == existing.id } }
 		val id = dsl.insertInto(RESOURCE)
@@ -182,7 +168,6 @@ class ResourceLinks(
 			"link" -> link(resource, tool, decision, viewer)
 			"rename" -> rename(resource, tool, decision.newName, viewer)
 			"unmanaged" -> {
-				// A resource the portal created and manages isn't waiting for a decision: one request mustn't drop it (review L4).
 				if (resource.managed == "portal" && resource.externalId != null) throw unprocessable("The portal created ${resource.name}: there's nothing to decide about it")
 				dsl.update(RESOURCE).set(RESOURCE.MANAGED, "unmanaged").where(RESOURCE.ID.eq(id)).execute()
 				audit(viewer, "resource.unmanaged", id, resource.chapterId, mapOf("name" to resource.name))
@@ -195,10 +180,8 @@ class ResourceLinks(
 
 	private fun link(resource: ResourceRecord, tool: Tool, decision: LinkDecision, viewer: Viewer) {
 		if (decision.target == null || decision.confirmedAdds == null) throw unprocessable("A link needs target and confirmedAdds")
-		// Detached resources stay adopted until their removals are done, and may be linked again.
 		val attached = dsl.fetchExists(CHAPTER_RESOURCE, CHAPTER_RESOURCE.RESOURCE_ID.eq(resource.id)) || dsl.fetchExists(PROJECT_RESOURCE, PROJECT_RESOURCE.RESOURCE_ID.eq(resource.id))
 		if (resource.managed == "adopted" && attached) throw unprocessable("${resource.name} is already linked: detach it first")
-		// Linking one the portal created would make it adopted, so it would no longer be archived on close (review L4).
 		if (resource.managed == "portal" && resource.externalId != null) throw unprocessable("The portal created ${resource.name}: there's nothing to link")
 		val to = target(resource, decision.target, decision.projectSlug, decision.access)
 		val preview = preview(resource.id!!, decision.target, decision.projectSlug, decision.access)
@@ -212,7 +195,6 @@ class ResourceLinks(
 		dsl.update(RESOURCE).set(RESOURCE.EXTERNAL_ID, externalId).set(RESOURCE.FOUND_EXTERNAL_ID, externalId).set(RESOURCE.MANAGED, "adopted")
 			.where(RESOURCE.ID.eq(resource.id)).execute()
 		when (to.target) {
-			// A template resource keeps its audience, level and gate; one national started gets the team, and the gate when sensitive.
 			LinkTarget.PROJECT_TEAM -> dsl.insertInto(PROJECT_RESOURCE)
 				.set(PROJECT_RESOURCE.PROJECT_ID, to.projectId).set(PROJECT_RESOURCE.RESOURCE_ID, resource.id).set(PROJECT_RESOURCE.AUDIENCE, "team")
 				.set(PROJECT_RESOURCE.ACCESS_LEVEL, to.access.name.lowercase()).set(PROJECT_RESOURCE.REQUIRES_AGREEMENT, tools[tool].sensitive)
@@ -229,7 +211,6 @@ class ResourceLinks(
 		audit(viewer, "resource.linked", resource.id, resource.chapterId, mapOf(
 			"name" to resource.name, "externalId" to externalId, "target" to to.target.key, "projectId" to to.projectId?.toString(), "willAdd" to preview.willAdd,
 		))
-		// The run starts once this commits, so what's applied is what national confirmed.
 		syncs.request("change", setOf(tool))
 	}
 
@@ -246,10 +227,6 @@ class ResourceLinks(
 		syncs.request("change", setOf(tool))
 	}
 
-	/**
-	 * [mode] detach: the resource is no longer any project's or chapter's, so the next run takes back what the portal
-	 * added and leaves everyone who was already there. unmanaged: the portal stops touching it and removes no one.
-	 */
 	@Transactional
 	fun remove(id: UUID, mode: String, viewer: Viewer) {
 		val resource = resource(id, lock = true)
@@ -263,8 +240,6 @@ class ResourceLinks(
 		if (mode == "detach") syncs.request("change", setOf(toolOf(resource)))
 	}
 
-	// Helpers --------------------------------------------------------------------------------
-
 	private fun target(resource: ResourceRecord, target: String?, projectSlug: String?, access: String?): Target {
 		val to = LinkTarget.of(target) ?: throw unprocessable("target must be project_team, chapter_members or chapter_leads")
 		val level = (access ?: "write").let { a -> Access.entries.firstOrNull { it.name.equals(a, ignoreCase = true) } } ?: throw unprocessable("access must be read, write or admin")
@@ -276,7 +251,6 @@ class ResourceLinks(
 		return Target(to, chapterId, project, level)
 	}
 
-	/** The existing one's ID: what the listing found, or the linked one's, or looked up again by name (a private channel since the app was invited). */
 	private fun externalIdOf(resource: ResourceRecord, tool: Tool): String {
 		resource.externalId?.let { return it }
 		resource.foundExternalId?.let { return it }

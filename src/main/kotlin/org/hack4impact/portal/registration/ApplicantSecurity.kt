@@ -31,7 +31,6 @@ import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-/** Random tokens for links and sessions, stored only as SHA-256 hashes. */
 object Tokens {
 	private val random = SecureRandom()
 
@@ -44,18 +43,15 @@ object Tokens {
 	fun same(a: String, b: String) = MessageDigest.isEqual(a.toByteArray(), b.toByteArray())
 }
 
-/** In-memory sliding-window limits per key (one app instance). PRD: applicant endpoints are rate limited. */
 @Component
 class RateLimiter {
 	private val hits = ConcurrentHashMap<String, ArrayDeque<Instant>>()
 	private val calls = java.util.concurrent.atomic.AtomicLong()
 
 	companion object {
-		/** Longer than any window asked for: a key with no hit this recent is forgotten (review L2). */
 		private val FORGET_AFTER: Duration = Duration.ofHours(2)
 	}
 
-	/** Records a hit; false when [key] already had [limit] hits within [window]. */
 	fun allow(key: String, limit: Int, window: Duration): Boolean {
 		val now = Instant.now()
 		if (calls.incrementAndGet() % 1000 == 0L) forget(now)
@@ -70,13 +66,11 @@ class RateLimiter {
 
 	fun reset() = hits.clear()
 
-	/** Drops keys (an email, an IP) with no recent hit, so the map doesn't grow until a restart. */
 	private fun forget(now: Instant) {
 		hits.entries.removeIf { (_, queue) -> synchronized(queue) { queue.isEmpty() || queue.last().isBefore(now.minus(FORGET_AFTER)) } }
 	}
 }
 
-/** Who an applicant session belongs to. */
 data class Applicant(val sessionId: UUID, val registrationId: UUID)
 
 class ApplicantAuthentication(val applicant: Applicant) : AbstractAuthenticationToken(AuthorityUtils.createAuthorityList("ROLE_APPLICANT")) {
@@ -85,7 +79,6 @@ class ApplicantAuthentication(val applicant: Applicant) : AbstractAuthentication
 	override fun getPrincipal() = applicant
 }
 
-/** Applicant sessions (PRD: tied to one registration, at most 7 days, an httpOnly cookie). */
 @Component
 class ApplicantSessions(private val dsl: DSLContext, @Value("\${portal.base-url}") private val baseUrl: String) {
 	companion object {
@@ -93,7 +86,6 @@ class ApplicantSessions(private val dsl: DSLContext, @Value("\${portal.base-url}
 		val LIFETIME: Duration = Duration.ofDays(7)
 	}
 
-	/** Starts a session for [registration] and sets its cookie. */
 	fun start(registration: UUID, response: HttpServletResponse) {
 		val token = Tokens.new()
 		dsl.insertInto(APPLICANT_SESSION).set(APPLICANT_SESSION.REGISTRATION_ID, registration).set(APPLICANT_SESSION.TOKEN_HASH, Tokens.hash(token))
@@ -106,7 +98,6 @@ class ApplicantSessions(private val dsl: DSLContext, @Value("\${portal.base-url}
 			.where(APPLICANT_SESSION.TOKEN_HASH.eq(Tokens.hash(token)), APPLICANT_SESSION.REVOKED_AT.isNull, APPLICANT_SESSION.EXPIRES_AT.gt(OffsetDateTime.now()))
 			.fetchOne { Applicant(it.value1()!!, it.value2()!!) }
 
-	/** Ends every session of [registration] (PRD: revoked after approval or claim). */
 	fun revoke(registration: UUID) {
 		dsl.update(APPLICANT_SESSION).set(APPLICANT_SESSION.REVOKED_AT, OffsetDateTime.now())
 			.where(APPLICANT_SESSION.REGISTRATION_ID.eq(registration), APPLICANT_SESSION.REVOKED_AT.isNull).execute()
@@ -119,7 +110,7 @@ class ApplicantSessions(private val dsl: DSLContext, @Value("\${portal.base-url}
 		secure = baseUrl.startsWith("https://")
 		path = "/api/apply"
 		this.maxAge = maxAge
-		setAttribute("SameSite", "Lax") // sent on GitHub's redirect back (a top-level GET), not on cross-site posts
+		setAttribute("SameSite", "Lax")
 	}
 }
 
@@ -131,11 +122,6 @@ class ApplicantSessionFilter(private val sessions: ApplicantSessions) : OncePerR
 	}
 }
 
-/**
- * The applicant filter chain (PRD: a second security filter chain for registration and claims): everything under /api/apply
- * only, no Google sign-in, no server session; starting points are public, the rest needs an applicant session.
- * Applicants can reach their own registration and nothing else.
- */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnWebApplication
 class ApplicantSecurity {

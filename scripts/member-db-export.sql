@@ -1,7 +1,3 @@
--- Member DB export for the portal importer. Run in pgAdmin's Query Tool (needs only SELECT), then
--- "Save results to file" as CSV, and load it with scripts/load-member-db-export.sh.
--- One row per source row, as JSON, with only the columns the importer reads (no notes, addresses or contacts).
--- The result contains personal data: keep the CSV outside the repo and delete it after importing.
 SELECT 'academic_institutions' AS t, row_to_json(x)::text AS j FROM (SELECT id, name FROM academic_institutions) x
 UNION ALL SELECT 'academic_terms', row_to_json(x)::text FROM (SELECT id, academic_institution_id, season, year, code, start_date, end_date FROM academic_terms) x
 UNION ALL SELECT 'chapters', row_to_json(x)::text FROM (SELECT id, name, code, academic_institution_id, status, website, email, deleted_at FROM chapters) x

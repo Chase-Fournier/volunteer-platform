@@ -14,7 +14,6 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.TestInstance
 
-/** Runs the contract against a real adapter talking HTTP to WireMock. Stubs require the test token. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 abstract class WireMockContract : ReadAdapterContract() {
 	protected val server = WireMockServer(options().dynamicPort())
@@ -29,7 +28,6 @@ abstract class WireMockContract : ReadAdapterContract() {
 	@BeforeEach
 	fun reset() = server.resetAll()
 
-	/** Stubs the tool's API so it contains [sandbox], and returns an adapter pointed at WireMock with page size 2. */
 	protected abstract fun stub(sandbox: Sandbox): ReadAdapter
 
 	override fun adapter(sandbox: Sandbox, failure: Failure?): ReadAdapter {
@@ -38,7 +36,6 @@ abstract class WireMockContract : ReadAdapterContract() {
 		return adapter
 	}
 
-	/** Makes every call fail. Tools that report a failure differently (Slack) override this. */
 	protected open fun stubFailure(failure: Failure) {
 		val response = when (failure) {
 			Failure.RATE_LIMIT -> aResponse().withStatus(429).withHeader("Retry-After", "30")
@@ -56,7 +53,6 @@ abstract class WireMockContract : ReadAdapterContract() {
 
 	protected fun authed(mapping: MappingBuilder): MappingBuilder = mapping.withHeader("Authorization", equalTo("Bearer $token"))
 
-	/** Splits items into pages of two. */
 	protected fun <T> pagesOf(items: List<T>): List<List<T>> = items.chunked(2).ifEmpty { listOf(emptyList()) }
 
 	protected fun str(value: String?) = if (value == null) "null" else "\"${value.replace("\"", "\\\"")}\""

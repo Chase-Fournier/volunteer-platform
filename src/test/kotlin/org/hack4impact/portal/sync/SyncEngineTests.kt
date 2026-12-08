@@ -101,8 +101,6 @@ class SyncEngineTests(
 		github.failure = null
 		github.accounts = emptyList()
 		github.resources = emptyMap()
-		// Actual Slack: Alan (alumni) is still in #umd-rise-dc, plus someone the portal doesn't know.
-		// #umd-general has Lena only. Unmanaged and archived channels have members that must be ignored.
 		slack.accounts = listOf(ToolAccount("U-lena", "lena", null, null, AccountState.ACTIVE))
 		slack.resources = mapOf(
 			channel("C-rise", "U-alan" to Access.WRITE, "U-stranger" to Access.WRITE),
@@ -119,10 +117,10 @@ class SyncEngineTests(
 		val found = changes(report.runId).map { Triple(it.kind, it.personId, it.resourceId) }.toSet()
 		assertEquals(
 			setOf(
-				Triple("add", ada, riseChannel), // project member, missing from the project channel
-				Triple("add", ada, generalChannel), // active chapter member, missing from the chapter channel
-				Triple("drift", alan, riseChannel), // alumnus still in the channel; the portal never granted it, so no removal
-				Triple("unmatched_account", null, riseChannel), // a Slack account nobody in the portal is linked to
+				Triple("add", ada, riseChannel),
+				Triple("add", ada, generalChannel),
+				Triple("drift", alan, riseChannel),
+				Triple("unmatched_account", null, riseChannel),
 			),
 			found,
 		)
@@ -157,9 +155,9 @@ class SyncEngineTests(
 
 	@Test
 	fun `a grant a dry run only recorded, never applied, is drift when no longer wanted, not a removal`() {
-		engine.dryRun("manual", setOf(Tool.SLACK)) // records Ada -> #umd-rise-dc as pending, never applied
+		engine.dryRun("manual", setOf(Tool.SLACK))
 		dsl.update(PROJECT_MEMBER).set(PROJECT_MEMBER.REMOVED_AT, OffsetDateTime.now()).where(PROJECT_MEMBER.PERSON_ID.eq(ada)).execute()
-		slack.resources = slack.resources + channel("C-rise", "U-ada" to Access.WRITE) // someone added her by hand
+		slack.resources = slack.resources + channel("C-rise", "U-ada" to Access.WRITE)
 		val report = engine.dryRun("manual", setOf(Tool.SLACK)).single()
 		val ofAda = changes(report.runId).filter { it.personId == ada && it.resourceId == riseChannel }.map { it.kind }
 		assertEquals(listOf("drift"), ofAda)
@@ -171,7 +169,7 @@ class SyncEngineTests(
 		val first = engine.dryRun("manual", setOf(Tool.SLACK)).single()
 		val second = engine.dryRun("manual", setOf(Tool.SLACK)).single()
 		assertEquals(first.copy(runId = null), second.copy(runId = null))
-		assertEquals(2 + 1, dsl.fetchCount(SYNC_RECORD)) // Ada x2, Lena x1
+		assertEquals(2 + 1, dsl.fetchCount(SYNC_RECORD))
 	}
 
 	@Test
@@ -219,7 +217,6 @@ class SyncEngineTests(
 		assertEquals("manual", dsl.select(SYNC_RUN.TRIGGER).from(SYNC_RUN).fetchSingle().value1())
 		while (dsl.fetchCount(EVENT_PUBLICATION, EVENT_PUBLICATION.COMPLETION_DATE.isNull) > 0 && System.currentTimeMillis() < deadline) Thread.sleep(100)
 		assertNotNull(dsl.select(EVENT_PUBLICATION.COMPLETION_DATE).from(EVENT_PUBLICATION).orderBy(EVENT_PUBLICATION.PUBLICATION_DATE.desc()).limit(1).fetchSingle().value1())
-		// Each recorded change commits as it happens, not when the whole run ends (second review H2).
 		assertEquals(false, inTransaction)
 		slack.onRead = null
 	}
@@ -241,7 +238,6 @@ class SyncEngineTests(
 		val project = dsl.select(PROJECT.ID).from(PROJECT).fetchSingle().value1()!!
 		dsl.insertInto(PROJECT_RESOURCE).set(PROJECT_RESOURCE.PROJECT_ID, project).set(PROJECT_RESOURCE.RESOURCE_ID, made)
 			.set(PROJECT_RESOURCE.AUDIENCE, "team").set(PROJECT_RESOURCE.ACCESS_LEVEL, "write").execute()
-		// Slack has it already, archived (an archived channel keeps its name), under a different case and a leading #.
 		slack.resources = slack.resources + (ToolResource("C-existing", "#UMD-New-Project", archived = true) to emptyList())
 
 		val report = engine.dryRun("manual", setOf(Tool.SLACK)).single()
@@ -255,7 +251,6 @@ class SyncEngineTests(
 		assertEquals(made, task.resourceId)
 		assertTrue("umd-new-project already exists in Slack" in task.description!!, task.description)
 
-		// The next run leaves it alone: no second task, no create, no adds for its team.
 		val next = engine.dryRun("manual", setOf(Tool.SLACK)).single()
 		assertEquals(1, dsl.fetchCount(ADMIN_TASK, ADMIN_TASK.ACTION.eq("resource_exists")))
 		assertTrue(changes(next.runId).none { it.resourceId == made })
@@ -277,7 +272,6 @@ class SyncEngineTests(
 		val grants = { org.hack4impact.portal.resolver.Resolver.resolve(worlds.load().world).grants.map { it.personId to it.resourceId }.toSet() }
 		assertEquals(setOf(lena to generalChannel, ada to generalChannel, lena to leadsChannel), grants().filter { it.second != riseChannel }.toSet())
 
-		// The lead's role ends: no leads channel. Ada becomes alumni: no chapter channel (Alan never had one).
 		dsl.update(CHAPTER_ROLE).set(CHAPTER_ROLE.ENDS_AT, OffsetDateTime.now()).execute()
 		dsl.update(PERSON).set(PERSON.STATUS, "alumni").where(PERSON.ID.eq(ada)).execute()
 		assertEquals(setOf(lena to generalChannel), grants().filter { it.second != riseChannel }.toSet())

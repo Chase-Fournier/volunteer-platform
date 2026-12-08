@@ -19,12 +19,10 @@ import org.springframework.web.bind.annotation.RestController
 import java.time.OffsetDateTime
 import java.util.UUID
 
-/** The latest sync run per tool, limited to this chapter's resources. */
 data class ChapterSync(val tools: List<ToolSync>, val changes: List<PlannedChange>)
 
 data class ToolSync(
 	val tool: String,
-	/** completed, paused (a real run would stop: removal limit or kill switch), or failed. */
 	val status: String,
 	val mode: String,
 	val ranAt: OffsetDateTime,
@@ -36,15 +34,9 @@ data class ToolSync(
 	val unmatchedAccounts: Int,
 	val missingResources: Int,
 	val creates: Int,
-	/** Resources whose name the tool already has: waiting for national to link, rename or leave them. */
 	val existing: Int,
 )
 
-/**
- * A change from a tool's latest run. [kind] is add, change, remove, drift, unmatched_account, missing_resource,
- * create_resource, archive_resource or resource_exists. [mode] dry_run: it would be made; apply: the run made or tried
- * it, with [outcome] (applied, invited, waiting, held, failed, dead_letter, skipped, queued).
- */
 data class PlannedChange(
 	val kind: String,
 	val tool: String,
@@ -57,7 +49,6 @@ data class PlannedChange(
 	val outcome: String? = null,
 )
 
-/** From the full portal's `ChapterQueries.sync` (stage 2). */
 @Component
 class ChapterSyncQueries(private val dsl: DSLContext) {
 	fun sync(chapterId: UUID, limit: Int = 200): ChapterSync {
@@ -91,7 +82,6 @@ class ChapterSyncQueries(private val dsl: DSLContext) {
 	}
 }
 
-/** A chapter's sync status and a lead's dry run (decision 157). Leads, co-leads and national. */
 @RestController
 @RequestMapping("/api/chapters/{code}/sync")
 class ChapterSyncController(private val access: ChapterAccess, private val queries: ChapterSyncQueries, private val syncs: SyncRequests) {
@@ -101,7 +91,6 @@ class ChapterSyncController(private val access: ChapterAccess, private val queri
 		return queries.sync(chapter.id)
 	}
 
-	/** Plans every tool now without changing any, whatever their settings, after this request commits. */
 	@PostMapping("/run")
 	@ResponseStatus(HttpStatus.ACCEPTED)
 	fun dryRun(@AuthenticationPrincipal user: OidcUser, @PathVariable code: String) {

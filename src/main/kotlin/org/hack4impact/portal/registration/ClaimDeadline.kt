@@ -12,10 +12,6 @@ import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import java.time.OffsetDateTime
 
-/**
- * PRD: records not claimed by the deadline are marked alumni; decision 39: one month after their first claim link.
- * Runs daily at 04:00 New York time when `portal.claims.deadline-enabled` is true (off until claims are sent for real).
- */
 @Component
 class ClaimDeadline(
 	private val dsl: DSLContext,
@@ -29,7 +25,6 @@ class ClaimDeadline(
 		if (enabled) run()
 	}
 
-	/** Returns how many records became alumni. */
 	fun run(): Int {
 		val firstLink = DSL.select(DSL.min(CLAIM_LINK.CREATED_AT)).from(CLAIM_LINK).where(CLAIM_LINK.PERSON_ID.eq(PERSON.ID)).asField<OffsetDateTime>()
 		val ids = dsl.select(PERSON.ID).from(PERSON)

@@ -23,7 +23,6 @@ import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import kotlin.test.assertEquals
 
-/** Stage 1's send gate for project agreements too: Documenso connected but its write switch off sends nothing. */
 @Import(TestcontainersConfiguration::class)
 @SpringBootTest
 class ProjectAgreementGateTests(@Autowired private val dsl: DSLContext, @Autowired private val agreements: AgreementService) {

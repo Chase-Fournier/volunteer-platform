@@ -7,17 +7,11 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** What a tool contains, in the portal's terms. Each adapter's test turns it into that tool's API responses. */
 data class Sandbox(val accounts: List<ToolAccount>, val resources: Map<ToolResource, List<ResourceMember>>)
 
 enum class Failure { RATE_LIMIT, SERVER_ERROR, BAD_CREDENTIALS }
 
-/**
- * The contract every read adapter passes (PRD: adapter contract tests). Real adapters run it against
- * WireMock with page size 2, so a sandbox of three or more accounts exercises pagination.
- */
 abstract class ReadAdapterContract {
-	/** At least three accounts, at least two resources, one of them with members at different access levels. */
 	protected abstract val sandbox: Sandbox
 
 	protected abstract fun adapter(sandbox: Sandbox, failure: Failure? = null): ReadAdapter

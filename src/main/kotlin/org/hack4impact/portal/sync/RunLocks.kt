@@ -5,11 +5,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
 import javax.sql.DataSource
 
-/**
- * Runs work one at a time per key: within this process (a lock) and across processes on the same database (a Postgres
- * advisory lock, held on a connection of its own for as long as the work runs). Code review H2 and M12: overlapping
- * syncs could create a channel twice or lose a Vaultwarden change; overlapping agreement sends sent one twice.
- */
 @Component
 class RunLocks(private val dataSource: DataSource) {
 	companion object {

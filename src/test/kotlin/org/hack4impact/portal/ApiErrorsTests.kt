@@ -4,7 +4,6 @@ import org.springframework.dao.DataIntegrityViolationException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** Second review L1: only the portal's own checks become 409 or 400; the same exceptions from elsewhere are a 500. */
 class ApiErrorsTests {
 	private val errors = ApiErrors()
 

@@ -10,7 +10,6 @@ import org.springframework.security.oauth2.core.oidc.user.OidcUser
 import org.springframework.stereotype.Component
 import org.springframework.web.server.ResponseStatusException
 
-/** Chapter scoping for controllers: 404 for an unknown chapter, 403 without a role in it (or, to change things, without lead, co-lead or national). */
 @Component
 class ChapterAccess(private val viewers: Viewers, private val chapters: ChapterQueries) {
 	fun read(user: OidcUser, code: String): Pair<Viewer, Chapter> {
@@ -20,7 +19,6 @@ class ChapterAccess(private val viewers: Viewers, private val chapters: ChapterQ
 		return viewer to chapter
 	}
 
-	/** The viewer and the chapter, without a role check: for project leads, who may have no chapter role. 404 for an unknown chapter. */
 	fun lookup(user: OidcUser, code: String): Pair<Viewer, Chapter> =
 		viewers.of(user) to (chapters.byCode(code) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "No chapter $code"))
 

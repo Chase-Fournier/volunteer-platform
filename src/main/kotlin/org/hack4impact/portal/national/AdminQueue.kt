@@ -18,20 +18,11 @@ import java.time.Duration
 import java.time.OffsetDateTime
 import java.util.UUID
 
-/**
- * The national admin queue (PRD): things the portal couldn't do itself, written as actions for a person to make (a
- * Google account when a chapter has no org unit yet, a GitHub account linked to two people), runs held at the removal
- * limit, resources that couldn't be created, and names that already exist in a tool. Marking a member task done is the
- * record that it was applied; tasks that are no longer wanted cancel themselves at the next run. Ported from the full
- * portal for stage 2, with the `resource_exists` task (wiki: staged-rollout-stage-2, linking existing resources).
- */
 @Component
 class AdminQueue(private val dsl: DSLContext, private val syncs: org.hack4impact.portal.sync.SyncRequests) {
 	companion object {
-		/** Why a tool's listing may not show something it has: Slack shows a private channel only once the portal's app is in it (decision 90). */
 		fun unlistedHint(tool: Tool) = if (tool == Tool.SLACK) " If it's a private channel, invite the portal's Slack app to it first." else ""
 
-		/** A confirmation of held removals lets runs within this window make those removals (and no others). */
 		val CONFIRMATION_WINDOW: Duration = Duration.ofHours(24)
 	}
 
@@ -44,7 +35,6 @@ class AdminQueue(private val dsl: DSLContext, private val syncs: org.hack4impact
 			.limit(500)
 			.fetch { QueueTask(it.value1()!!, it.value2()!!, it.value3()!!, it.value4()!!, it.value5()!!, it.value6()!!, it.value7()?.let { f -> "$f ${it.value8()}" }, it.value9(), it.value10(), it.value11()) }
 
-	/** Opens a member task unless the same one is already open. */
 	fun open(tool: Tool, action: String, person: UUID, resource: UUID, description: String) {
 		dsl.insertInto(ADMIN_TASK)
 			.set(ADMIN_TASK.TOOL, tool.name.lowercase()).set(ADMIN_TASK.ACTION, action).set(ADMIN_TASK.PERSON_ID, person).set(ADMIN_TASK.RESOURCE_ID, resource)
@@ -53,10 +43,6 @@ class AdminQueue(private val dsl: DSLContext, private val syncs: org.hack4impact
 			.execute()
 	}
 
-	/**
-	 * Marks a task done. For held removals, [runId] is the run the page showed: a later run rewrites the task, and
-	 * national confirms only what they saw (second review L4).
-	 */
 	@Transactional
 	fun done(id: UUID, viewer: Viewer, runId: UUID? = null) {
 		val task = openTask(id, lock = true)
@@ -68,15 +54,12 @@ class AdminQueue(private val dsl: DSLContext, private val syncs: org.hack4impact
 			.set(ADMIN_TASK.UPDATED_AT, OffsetDateTime.now()).where(ADMIN_TASK.ID.eq(id)).execute()
 		val record = SYNC_RECORD.PERSON_ID.eq(task.personId).and(SYNC_RECORD.RESOURCE_ID.eq(task.resourceId))
 		when (task.action) {
-			// The person did it by hand: from now on it counts as the portal's, like an applied change.
 			"add_member" -> dsl.update(SYNC_RECORD).set(SYNC_RECORD.ACTUAL, "present").set(SYNC_RECORD.STATUS, "in_sync")
 				.set(SYNC_RECORD.APPLIED_AT, OffsetDateTime.now()).set(SYNC_RECORD.APPLIED_ACCESS_LEVEL, SYNC_RECORD.DESIRED_ACCESS_LEVEL)
 				.set(SYNC_RECORD.ATTEMPTS, 0).where(record).execute()
 			"remove_member" -> dsl.update(SYNC_RECORD).set(SYNC_RECORD.ACTUAL, "absent").set(SYNC_RECORD.STATUS, "in_sync")
 				.setNull(SYNC_RECORD.APPLIED_AT).setNull(SYNC_RECORD.APPLIED_ACCESS_LEVEL).where(record).execute()
-			// The held removals go ahead now rather than at the next scheduled run (review M9).
 			"confirm_removals" -> Tool.fromKey(task.tool)?.let { syncs.request("manual", setOf(it)) }
-			// National fixed what stopped it: tried again at once, with a fresh count (second review L3).
 			"create_resource" -> {
 				dsl.update(RESOURCE).set(RESOURCE.CREATE_ATTEMPTS, 0).setNull(RESOURCE.CREATE_RETRY_AT).where(RESOURCE.ID.eq(task.resourceId)).execute()
 				Tool.fromKey(task.tool)?.let { syncs.request("manual", setOf(it)) }
@@ -94,12 +77,7 @@ class AdminQueue(private val dsl: DSLContext, private val syncs: org.hack4impact
 		if (viewer != null) audit(viewer, "queue.cancel", id, task.description)
 	}
 
-	/**
-	 * Cancels open member tasks the plan no longer wants: adds for pairs not desired any more, removals for pairs that
-	 * are desired again (PRD: "if the desired state changes before a task is done, the task cancels itself").
-	 */
 	fun reconcile(tool: Tool, desired: Set<Pair<UUID, UUID>>) {
-		// Only membership tasks: others name a person without a resource (step 10's create_account, GitHub conflicts).
 		val open = dsl.selectFrom(ADMIN_TASK).where(
 			ADMIN_TASK.TOOL.eq(tool.name.lowercase()), ADMIN_TASK.STATUS.eq("open"), ADMIN_TASK.ACTION.`in`("add_member", "remove_member"),
 			ADMIN_TASK.PERSON_ID.isNotNull, ADMIN_TASK.RESOURCE_ID.isNotNull,
@@ -113,10 +91,6 @@ class AdminQueue(private val dsl: DSLContext, private val syncs: org.hack4impact
 		}
 	}
 
-	/**
-	 * Whether national confirmed these removals (person, resource) for [tool] within the window: every one of them was
-	 * among those a confirmed run held. A run with other removals waits for its own confirmation (review M9).
-	 */
 	fun removalsConfirmed(tool: Tool, removals: Collection<Pair<UUID, UUID>>): Boolean {
 		val runs = dsl.select(ADMIN_TASK.RUN_ID).from(ADMIN_TASK)
 			.where(
@@ -131,10 +105,6 @@ class AdminQueue(private val dsl: DSLContext, private val syncs: org.hack4impact
 		}
 	}
 
-	/**
-	 * Asks national to confirm a run's held removals: one open task per tool, brought up to date with the latest run
-	 * rather than a new task every run (review M9).
-	 */
 	fun confirmRemovals(tool: Tool, runId: UUID, description: String) {
 		val updated = dsl.update(ADMIN_TASK).set(ADMIN_TASK.RUN_ID, runId).set(ADMIN_TASK.DESCRIPTION, description).set(ADMIN_TASK.UPDATED_AT, OffsetDateTime.now())
 			.where(ADMIN_TASK.TOOL.eq(tool.name.lowercase()), ADMIN_TASK.ACTION.eq("confirm_removals"), ADMIN_TASK.STATUS.eq("open")).execute()
@@ -144,7 +114,6 @@ class AdminQueue(private val dsl: DSLContext, private val syncs: org.hack4impact
 		}
 	}
 
-	/** A resource the portal couldn't create after its tries: one open task for it, until national marks it done. */
 	fun creationFailed(tool: Tool, resource: UUID, name: String, error: String?) {
 		if (dsl.fetchExists(ADMIN_TASK, ADMIN_TASK.ACTION.eq("create_resource"), ADMIN_TASK.RESOURCE_ID.eq(resource), ADMIN_TASK.STATUS.eq("open"))) return
 		val label = tool.name.lowercase().replaceFirstChar { it.uppercase() }
@@ -153,7 +122,6 @@ class AdminQueue(private val dsl: DSLContext, private val syncs: org.hack4impact
 			.execute()
 	}
 
-	/** A name that already exists in a tool: one open task per resource, closed by national's decision on it. */
 	fun resourceExists(tool: Tool, resource: UUID, name: String, listed: Boolean) {
 		if (dsl.fetchExists(ADMIN_TASK, ADMIN_TASK.ACTION.eq("resource_exists"), ADMIN_TASK.RESOURCE_ID.eq(resource), ADMIN_TASK.STATUS.eq("open"))) return
 		val label = tool.name.lowercase().replaceFirstChar { it.uppercase() }
@@ -163,10 +131,6 @@ class AdminQueue(private val dsl: DSLContext, private val syncs: org.hack4impact
 			.execute()
 	}
 
-	/**
-	 * Resources of [tool] that are no longer in it (deleted there): one open task each, and the tasks of resources that
-	 * are back (or archived, unmanaged or relinked since) cancel themselves.
-	 */
 	fun resourcesMissing(tool: Tool, missing: Set<UUID>) {
 		val key = tool.name.lowercase()
 		val open = dsl.select(ADMIN_TASK.ID, ADMIN_TASK.RESOURCE_ID).from(ADMIN_TASK)
@@ -184,14 +148,12 @@ class AdminQueue(private val dsl: DSLContext, private val syncs: org.hack4impact
 		}
 	}
 
-	/** Closes a resource's open `resource_exists` task once national has decided about it (link, rename, unmanaged). */
 	fun resourceDecided(resource: UUID, viewer: Viewer) {
 		dsl.update(ADMIN_TASK).set(ADMIN_TASK.STATUS, "done").set(ADMIN_TASK.DONE_BY, viewer.personId).set(ADMIN_TASK.DONE_AT, OffsetDateTime.now())
 			.set(ADMIN_TASK.UPDATED_AT, OffsetDateTime.now())
 			.where(ADMIN_TASK.ACTION.eq("resource_exists"), ADMIN_TASK.RESOURCE_ID.eq(resource), ADMIN_TASK.STATUS.eq("open")).execute()
 	}
 
-	/** Tasks closed by a decision made elsewhere can't be marked done or cancelled on the queue: the resource would stay stuck. */
 	private fun decidedElsewhere(action: String?) {
 		if (action == "resource_exists") {
 			throw ResponseStatusException(HttpStatus.CONFLICT, "Decide about the resource instead: link it, rename the portal's, or leave it unmanaged")

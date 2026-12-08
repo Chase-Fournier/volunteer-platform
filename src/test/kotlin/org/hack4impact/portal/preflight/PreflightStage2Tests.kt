@@ -19,10 +19,6 @@ import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import kotlin.test.assertEquals
 
-/**
- * Stage 2's preflight checks (package 8) with the member database's write switch on and two fake tools: each prints
- * FAIL against what isn't set up, and OK against what is.
- */
 @Import(TestcontainersConfiguration::class, FakeTools::class)
 @SpringBootTest(properties = ["portal.sync.on-request=false"])
 class PreflightStage2Tests(@Autowired private val preflight: Preflight, @Autowired private val dsl: DSLContext, @Autowired private val slack: InMemoryReadAdapter) {
@@ -61,9 +57,9 @@ class PreflightStage2Tests(@Autowired private val preflight: Preflight, @Autowir
 	fun `a tool that can be read passes, one that can't fails, and a tool with no adapter is reported not synced`() {
 		val checks = preflight.run()
 		assertEquals(Check.Level.OK, checks.of("Sync", "Slack").level, checks.of("Sync", "Slack").detail)
-		assertEquals(Check.Level.OK, checks.of("Sync", "Slack switches").level) // enabled, in dry run
-		assertEquals(Check.Level.WARN, checks.of("Sync", "Slack permissions").level) // added with the Slack adapter item
-		assertEquals(Check.Level.WARN, checks.of("Sync", "Google").level) // no adapter here
+		assertEquals(Check.Level.OK, checks.of("Sync", "Slack switches").level)
+		assertEquals(Check.Level.WARN, checks.of("Sync", "Slack permissions").level)
+		assertEquals(Check.Level.WARN, checks.of("Sync", "Google").level)
 		slack.failure = Unavailable(Tool.SLACK, "down")
 		assertEquals(Check.Level.FAIL, preflight.run().of("Sync", "Slack").level)
 	}

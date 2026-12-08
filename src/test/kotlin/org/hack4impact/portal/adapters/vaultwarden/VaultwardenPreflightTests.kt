@@ -14,7 +14,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import kotlin.test.assertEquals
 
-/** Vaultwarden's preflight (3-Vaultwarden): the service admin's role in the organization, and the organization key unlocking. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class VaultwardenPreflightTests {
 	private val server = WireMockServer(options().dynamicPort()).apply { start() }

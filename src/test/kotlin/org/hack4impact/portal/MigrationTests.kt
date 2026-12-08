@@ -11,7 +11,6 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import javax.sql.DataSource
 import kotlin.test.assertEquals
 
-/** Each stage's migrations apply on a database the previous stage made and filled, as production will be. */
 @Import(TestcontainersConfiguration::class)
 @SpringBootTest
 class MigrationTests(@Autowired private val dataSource: DataSource, @Autowired private val dsl: DSLContext) {
@@ -43,7 +42,7 @@ class MigrationTests(@Autowired private val dataSource: DataSource, @Autowired p
 		assertEquals(1, count("person"))
 		assertEquals(1, count("chapter_role"))
 		assertEquals(4, count("resource_template"))
-		assertEquals(0, count("tool_setting")) // the app's bootstrap adds them (stage 2 package 2)
+		assertEquals(0, count("tool_setting"))
 		jdbc.sql(
 			"""
 			INSERT INTO $schema.project (chapter_id, name, slug) VALUES ('20000000-0000-0000-0000-000000000001', 'RISE DC', 'rise-dc')
@@ -61,7 +60,6 @@ class MigrationTests(@Autowired private val dataSource: DataSource, @Autowired p
 		assertEquals(listOf("slack", "google", "github", "vaultwarden"), template(schema).map { it!!.substringBefore("|") })
 	}
 
-	/** Every template row as one string, in order: what the migration seeded, or what `emptyPortalTables` put back. */
 	private fun template(schema: String) = jdbc.sql(
 		"""
 		SELECT concat_ws('|', tool, position, name_pattern, audience, access_level, requires_agreement, tags::text, chapter_id::text)

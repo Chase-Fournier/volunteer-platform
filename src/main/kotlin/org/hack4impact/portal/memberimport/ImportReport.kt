@@ -1,6 +1,5 @@
 package org.hack4impact.portal.memberimport
 
-/** Per-entity tallies for one import run. `kept` = row exists but was edited or claimed in the portal, so not overwritten. */
 data class EntityCounts(
 	var read: Int = 0,
 	var inserted: Int = 0,
@@ -9,7 +8,6 @@ data class EntityCounts(
 	var skipped: Int = 0,
 )
 
-/** Something a person should look at. Contains personal data (names, emails), so the report stays internal. */
 data class ImportIssue(val entity: String, val sourceId: String?, val kind: String, val message: String)
 
 class ImportReport {

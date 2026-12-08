@@ -27,15 +27,6 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
 
-/**
- * Turns an approved registration or a completed claim into a member (PRD steps 7–8 and claim step 4):
- *
- *  1. the person: the matched or claimed record, or a new one; status active (a claim saying they've left: alumni);
- *  2. their chapter membership and the GitHub account they signed in with;
- *  3. their Google account, if they don't have one: first@<chapter domain> in the chapter's org unit (decision 108);
- *     if that isn't possible, national gets an admin task instead of the approval failing;
- *  4. an email with their account, and the applicant session ends.
- */
 @Component
 class MemberProvisioning(
 	private val dsl: DSLContext,
@@ -49,7 +40,6 @@ class MemberProvisioning(
 ) {
 	private val log = LoggerFactory.getLogger(javaClass)
 
-	/** Returns the member's person ID. [decidedBy] is null when no lead decided (claims, roster invites). */
 	fun provision(registration: UUID, target: UUID?, decidedBy: UUID?): UUID {
 		val (r, person) = transactions.execute {
 			val r = dsl.selectFrom(REGISTRATION).where(REGISTRATION.ID.eq(registration)).forUpdate().fetchSingle()
@@ -57,7 +47,6 @@ class MemberProvisioning(
 			val claim = r.kind == "claim"
 			val person = (if (claim) r.personId else target) ?: newPerson(r)
 			updatePerson(person, r, claim)
-			// The member database gets the record in the same commit as the change (wiki: staged-rollout).
 			memberDb.request(person)
 			dsl.insertInto(CHAPTER_MEMBERSHIP).set(CHAPTER_MEMBERSHIP.PERSON_ID, person).set(CHAPTER_MEMBERSHIP.CHAPTER_ID, r.chapterId)
 				.onConflictDoNothing().execute()
@@ -68,14 +57,13 @@ class MemberProvisioning(
 				.set(REGISTRATION.STATUS, if (claim) "completed" else "approved").set(REGISTRATION.PERSON_ID, person)
 				.set(REGISTRATION.DECIDED_BY, decidedBy).set(REGISTRATION.DECIDED_AT, OffsetDateTime.now()).set(REGISTRATION.UPDATED_AT, OffsetDateTime.now())
 				.where(REGISTRATION.ID.eq(registration)).execute()
-			agreements.attach(registration, person) // the document they signed is now theirs
+			agreements.attach(registration, person)
 			r.rosterInviteId?.let { dsl.update(ROSTER_INVITE).set(ROSTER_INVITE.STATUS, "completed").where(ROSTER_INVITE.ID.eq(it)).execute() }
 			audit(decidedBy, if (claim) "registration.claim" else "registration.approve", registration, r.chapterId!!, person)
 			r to person
 		}
 		sessions.revoke(registration)
 
-		// Outside the transaction: the account is created in Google, and an email goes out.
 		val account = googleAccount(person, r)
 		val name = r.preferredName?.takeIf { it.isNotBlank() } ?: r.firstName ?: "there"
 		val chapterName = dsl.select(CHAPTER.NAME).from(CHAPTER).where(CHAPTER.ID.eq(r.chapterId)).fetchSingle().value1()!!
@@ -88,7 +76,6 @@ class MemberProvisioning(
 		dsl.insertInto(PERSON).set(PERSON.FIRST_NAME, r.firstName ?: "?").set(PERSON.LAST_NAME, r.lastName ?: "?").set(PERSON.STATUS, "active")
 			.returningResult(PERSON.ID).fetchSingle().value1()!!
 
-	/** What the person told us wins over imported data (decision 23); empty answers change nothing. */
 	private fun updatePerson(person: UUID, r: RegistrationRecord, claim: Boolean) {
 		val status = if (claim && r.stillActive == false) "alumni" else "active"
 		var update = dsl.update(PERSON).set(PERSON.STATUS, status).set(PERSON.UPDATED_AT, OffsetDateTime.now())
@@ -103,21 +90,14 @@ class MemberProvisioning(
 			update = update.set(PERSON.GRADUATION_SEASON, r.graduationSeason).set(PERSON.GRADUATION_YEAR, r.graduationYear!!.toShort())
 				.set(PERSON.GRADUATION_TERM_ID, graduationTerm(r.chapterId!!, r.graduationSeason!!, r.graduationYear!!))
 		}
-		// They confirmed their details (a claim, an approval or a roster invite): from now on the portal's version wins,
-		// and an imported record they were matched to no longer waits for a claim.
 		update = update.set(PERSON.CLAIMED_AT, DSL.coalesce(PERSON.CLAIMED_AT, DSL.currentOffsetDateTime()))
 		update.where(PERSON.ID.eq(person)).execute()
 	}
 
-	/** The term at the chapter's school for that season and year, if national has seeded it (Q51); else none yet. */
 	private fun graduationTerm(chapter: UUID, season: String, year: Int): UUID? =
 		dsl.select(TERM.ID).from(TERM).join(CHAPTER).on(CHAPTER.INSTITUTION_ID.eq(TERM.INSTITUTION_ID))
 			.where(CHAPTER.ID.eq(chapter), TERM.SEASON.eq(season), TERM.YEAR.eq(year.toShort())).limit(1).fetchOne()?.value1()
 
-	/**
-	 * Records the GitHub account they signed in with (verified by OAuth). An imported login-only row becomes the
-	 * verified account; an account already linked to someone else is left alone and flagged for national.
-	 */
 	private fun linkGitHub(person: UUID, r: RegistrationRecord) {
 		val id = r.githubId ?: return
 		val owner = dsl.select(TOOL_ACCOUNT.PERSON_ID).from(TOOL_ACCOUNT).where(TOOL_ACCOUNT.TOOL.eq("github"), TOOL_ACCOUNT.EXTERNAL_ID.eq(id)).fetchOne()?.value1()
@@ -137,7 +117,6 @@ class MemberProvisioning(
 		}
 	}
 
-	/** The member's new Google account, or null if they have one already or it couldn't be made (then a task). */
 	private fun googleAccount(person: UUID, r: RegistrationRecord): NewAccount? {
 		val p = dsl.selectFrom(PERSON).where(PERSON.ID.eq(person)).fetchSingle()
 		if (p.orgEmail != null) return null
@@ -158,7 +137,7 @@ class MemberProvisioning(
 			dsl.update(PERSON).set(PERSON.ORG_EMAIL, account.email).where(PERSON.ID.eq(person)).execute()
 			dsl.insertInto(TOOL_ACCOUNT).set(TOOL_ACCOUNT.PERSON_ID, person).set(TOOL_ACCOUNT.TOOL, "google").set(TOOL_ACCOUNT.EXTERNAL_ID, account.userId)
 				.set(TOOL_ACCOUNT.EXTERNAL_LOGIN, account.email).set(TOOL_ACCOUNT.STATE, "confirmed").set(TOOL_ACCOUNT.VERIFIED_AT, OffsetDateTime.now()).execute()
-			memberDb.request(person) // again, now with their H4I address
+			memberDb.request(person)
 			account
 		} catch (e: AdapterException) {
 			log.warn("Google account for {} not created: {}", name, e.message)

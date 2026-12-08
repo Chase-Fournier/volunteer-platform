@@ -25,10 +25,6 @@ import org.springframework.web.server.ResponseStatusException
 import tools.jackson.databind.json.JsonMapper
 import java.util.UUID
 
-/**
- * The member database's projects with no engagement yet (decision 168), read live: a new project may link to one so
- * the member database keeps one row per project. Those a portal project already linked are left out.
- */
 @Component
 class PastProjects(private val memberDb: MemberDb, private val dsl: DSLContext) {
 	fun list(): List<PastProject> {
@@ -44,7 +40,6 @@ class PastProjects(private val memberDb: MemberDb, private val dsl: DSLContext) 
 		}.filter { it.id !in linked }
 	}
 
-	/** Whether [id] may be linked to a project now: a past project without an engagement, not linked by another portal project. */
 	fun available(id: UUID, except: UUID? = null): Boolean {
 		val takenElsewhere = dsl.fetchExists(PROJECT, PROJECT.MEMBER_DB_LINKED.isTrue, PROJECT.MEMBER_DB_PROJECT_ID.eq(id), except?.let { PROJECT.ID.ne(it) } ?: DSL.noCondition())
 		if (takenElsewhere) return false
@@ -65,16 +60,11 @@ class PastProjects(private val memberDb: MemberDb, private val dsl: DSLContext) 
 	}
 }
 
-/**
- * Partners a project is for: imported from the member database, or added by national. Leads pick from the list, so a
- * typo can't become a permanent member-database row (wiki: staged-rollout-stage-2, member database writes).
- */
 @RestController
 @RequestMapping("/api")
 class PartnerController(private val viewers: Viewers, private val dsl: DSLContext) {
 	private val json = JsonMapper.builder().build()
 
-	/** Partners to pick from, by name. Chapter leads, co-leads and national. */
 	@GetMapping("/partners")
 	fun list(@AuthenticationPrincipal user: OidcUser): List<PartnerOption> {
 		val viewer = viewers.of(user)
@@ -82,14 +72,12 @@ class PartnerController(private val viewers: Viewers, private val dsl: DSLContex
 		return options()
 	}
 
-	/** Adds a partner a lead asked for. National only. */
 	@PostMapping("/national/partners")
 	@Transactional
 	fun add(@AuthenticationPrincipal user: OidcUser, @RequestBody input: PartnerInput): PartnerOption {
 		val viewer = viewers.of(user).also { if (!it.nationalAdmin) throw AccessDeniedException("National admins only") }
 		val name = input.name.trim().ifEmpty { throw ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "A partner needs a name") }
 		dsl.select(PARTNER.DELETED_AT).from(PARTNER).where(DSL.lower(PARTNER.NAME).eq(name.lowercase())).fetchOne()?.let { existing ->
-			// Deleted in the member database, which the pull follows: restoring it here would be undone at the next pull (package 5 review R3).
 			if (existing.value1() != null) throw ResponseStatusException(HttpStatus.CONFLICT, "$name was deleted in the member database. Restore it there, and the next pull brings it back")
 			throw ResponseStatusException(HttpStatus.CONFLICT, "There's already a partner called $name")
 		}
@@ -112,7 +100,6 @@ class PartnerController(private val viewers: Viewers, private val dsl: DSLContex
 	}
 }
 
-/** Member-database projects a lead may link a new project to (decision 168). Leads, co-leads and national. */
 @RestController
 @RequestMapping("/api/chapters/{code}/past-projects")
 class PastProjectController(private val access: org.hack4impact.portal.chapters.ChapterAccess, private val past: PastProjects) {

@@ -12,7 +12,6 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ResponseStatusException
 
-/** Read-only chapter API. Every chapter endpoint checks the viewer's role in that chapter (PRD: chapter scoping). */
 @RestController
 @RequestMapping("/api")
 class ChapterController(
@@ -43,7 +42,6 @@ class ChapterController(
 		return chapters.members(chapter.id)
 	}
 
-	/** 404 for an unknown chapter, 403 for one the viewer has no role in. */
 	private fun authorize(user: OidcUser, code: String) =
 		viewers.of(user).let { viewer ->
 			val chapter = chapters.byCode(code) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "No chapter $code")

@@ -1,15 +1,4 @@
 #!/usr/bin/env bash
-# Sets up the local sandbox for stage 2's sandbox suite (wiki: staged-rollout-stage-2, package 9), once per machine:
-# starts deploy/sandbox/compose.yml (Postgres, Vaultwarden over HTTPS, Mailpit, Documenso), and seeds
-#   - Vaultwarden: a service admin, two members and an organization, and the admin's API key;
-#   - Documenso: an account, an API token and a one-page project agreement template.
-# Writes the portal's settings for both to deploy/sandbox/sandbox.env, and a fixture for them to
-# deploy/sandbox/sandbox-fixture.yml. Running it again only starts the containers; --reset deletes their data first.
-#
-#   scripts/sandbox-setup.sh [--reset]
-#
-# Needs Docker, openssl, curl, python3 and Java 25. Everything is local and throwaway: example.test addresses and
-# generated passwords. Never point it at a real Vaultwarden or Documenso.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 dir=deploy/sandbox
@@ -20,7 +9,6 @@ if [[ "${1:-}" == "--reset" ]]; then
   rm -rf "$dir/certs" "$dir/.env" "$dir/sandbox.env" "$dir/sandbox-fixture.yml"
 fi
 
-# Secrets and certificates (kept in deploy/sandbox, git-ignored).
 if [[ ! -f "$dir/.env" ]]; then
   rand() { openssl rand -hex 32; }
   printf 'DOCUMENSO_NEXTAUTH_SECRET=%s\nDOCUMENSO_ENCRYPTION_KEY=%s\nDOCUMENSO_ENCRYPTION_SECONDARY_KEY=%s\nDOCUMENSO_SIGNING_PASSPHRASE=%s\n' \
@@ -37,7 +25,7 @@ if [[ ! -f "$dir/certs/documenso.p12" ]]; then
     -extfile <(printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth') -out "$c/vaultwarden.pem" 2>/dev/null
   openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=H4I Sign sandbox" -keyout "$c/documenso-key.pem" -out "$c/documenso-cert.pem" 2>/dev/null
   openssl pkcs12 -export -inkey "$c/documenso-key.pem" -in "$c/documenso-cert.pem" -passout "pass:$DOCUMENSO_SIGNING_PASSPHRASE" -out "$c/documenso.p12"
-  chmod 644 "$c"/*.pem "$c/documenso.p12" # the containers run as other users
+  chmod 644 "$c"/*.pem "$c/documenso.p12"
   rm -f "$c/truststore.p12"
 fi
 [[ -f "$dir/certs/truststore.p12" ]] || keytool -importcert -noprompt -alias sandbox-ca -file "$dir/certs/ca.pem" \
@@ -55,11 +43,9 @@ if [[ -f "$dir/sandbox.env" ]]; then
   exit 0
 fi
 
-# Vaultwarden.
 vault=$(VW=https://localhost:8443 java -Djavax.net.ssl.trustStore="$dir/certs/truststore.p12" -Djavax.net.ssl.trustStorePassword=sandbox \
   scripts/VaultwardenLocal.java)
 
-# Documenso: sign up, confirm the address from Mailpit, sign in, make a team API token and the template.
 B=http://localhost:3010
 jar=$(mktemp); trap 'rm -f "$jar"' EXIT
 email=sign-admin@example.test

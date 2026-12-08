@@ -1,17 +1,3 @@
--- Anonymizes a COPY of the national member database so the importer can be rehearsed without real
--- personal data (build plan step 2). It overwrites data, so it refuses to run unless the database
--- name contains "anon" or "copy".
---
--- Make the copy first (as a superuser or the DB owner), e.g.:
---   createdb -T <member_db> member_db_copy     (needs no other connections to <member_db>)
---   or: pg_dump <member_db> | psql member_db_copy
--- Then: psql -d member_db_copy -f scripts/anonymize-member-db.sql
---
--- Emails are replaced by a hash of their lower-cased value, so duplicate emails stay duplicates and
--- the importer's duplicate report still means something. Numeric GitHub IDs stay numeric. Every hash
--- is salted with a random value made for this run and never stored, so a list of real addresses
--- can't be matched back to the copy (code review L16).
-
 \set ON_ERROR_STOP on
 BEGIN;
 
@@ -58,7 +44,6 @@ UPDATE addresses SET line1 = NULL, line2 = NULL, lat = NULL, lng = NULL;
 UPDATE professional_profiles SET employer = 'Employer', job_title = 'Job title';
 DELETE FROM partner_contacts;
 
--- Raw per-chapter import batches: personal data the importer doesn't read.
 DO $$
 DECLARE t record;
 BEGIN

@@ -31,20 +31,13 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 import kotlin.system.exitProcess
 
-/** [chapters]: chapter codes to check (e.g. the pilot); empty = every active chapter taking applications. */
 @ConfigurationProperties("portal.preflight")
 data class PreflightProperties(val enabled: Boolean = false, val chapters: List<String> = emptyList())
 
-/** One result. FAIL: stage 1 won't work as configured; WARN: works, but check it's meant. */
 data class Check(val area: String, val name: String, val level: Level, val detail: String) {
 	enum class Level { OK, WARN, FAIL }
 }
 
-/**
- * Checks a deployment before it goes live (wiki: staged-rollout): settings, the member database's grants and Khoa's
- * changes, Google, Documenso, GitHub sign-in, and each chapter's setup. Only reads: nothing is created, written or
- * emailed. Run with the `preflight` profile against the real settings; see the README.
- */
 @Component
 class Preflight(
 	private val dsl: DSLContext,
@@ -76,7 +69,6 @@ class Preflight(
 	private fun MutableList<Check>.warn(area: String, name: String, detail: String) = add(Check(area, name, Check.Level.WARN, detail))
 	private fun MutableList<Check>.fail(area: String, name: String, detail: String) = add(Check(area, name, Check.Level.FAIL, detail))
 
-	/** Runs [block]; an exception is a FAIL with its message. */
 	private fun MutableList<Check>.attempt(area: String, name: String, block: MutableList<Check>.() -> Unit) = try {
 		block()
 	} catch (e: Exception) {
@@ -160,17 +152,12 @@ class Preflight(
 		else ok(area, "Switches", switches)
 	}
 
-	/**
-	 * Stage 2's member-database checks (package 8): the grants project, partner and leadership writes need, and Khoa's
-	 * stage 2 changes. Missing write grants or changes fail when the write switch is on, as stage 1's do.
-	 */
 	private fun MutableList<Check>.stage2MemberDatabase(area: String, db: org.springframework.jdbc.core.simple.JdbcClient) {
 		val writes = listOf("projects", "project_engagements", "project_assignments", "partners", "chapter_partners", "leadership_assignments")
 		val reads = writes + listOf("leadership_roles", "project_roles")
 		attempt(area, "Stage 2 grants") {
 			fun has(table: String, privilege: String) = db.sql("SELECT has_table_privilege(current_user, ?, ?)").param(table).param(privilege).query(Boolean::class.java).single()
 			val noRead = reads.filterNot { has(it, "SELECT") }
-			// Grouped by table: "INSERT, UPDATE on projects" (package 8 review R5).
 			val noWrite = writes.mapNotNull { t -> listOf("INSERT", "UPDATE").filterNot { has(t, it) }.takeIf { it.isNotEmpty() }?.let { "${it.joinToString(", ")} on $t" } }
 			when {
 				noRead.isNotEmpty() -> fail(area, "Stage 2 grants", "no SELECT on ${noRead.joinToString()} (the pull reads partners and project_roles): run scripts/member-db-stage2-grants.sql")
@@ -196,10 +183,6 @@ class Preflight(
 		}
 	}
 
-	/**
-	 * Stage 2's tools (package 8): whether each syncing tool is synced here, whether its adapter can read it
-	 * ([org.hack4impact.portal.adapters.AdapterCheck]), its own permission checks ([ToolPreflight]), and its switches.
-	 */
 	private fun MutableList<Check>.sync() {
 		val area = "Sync"
 		val settings = dsl.selectFrom(org.hack4impact.portal.db.tables.references.TOOL_SETTING).fetch().associateBy { it.tool }
@@ -244,7 +227,6 @@ class Preflight(
 		val area = "Documenso"
 		val client = documensoClient.ifAvailable
 		val templates = dsl.selectFrom(AGREEMENT_TEMPLATE).where(AGREEMENT_TEMPLATE.ACTIVE.isTrue).fetch()
-		// Stage 2 (package 6 review R1): resources gated on the project agreement wait for ever unless it can be sent.
 		val gated = dsl.fetchCount(org.hack4impact.portal.db.tables.references.RESOURCE_TEMPLATE, org.hack4impact.portal.db.tables.references.RESOURCE_TEMPLATE.REQUIRES_AGREEMENT.isTrue) +
 			dsl.fetchCount(org.hack4impact.portal.db.tables.references.PROJECT_RESOURCE, org.hack4impact.portal.db.tables.references.PROJECT_RESOURCE.REQUIRES_AGREEMENT.isTrue)
 		when {
@@ -302,10 +284,6 @@ class Preflight(
 	}
 }
 
-/**
- * `--spring.profiles.active=preflight`: prints each check and exits 1 if any failed. It runs in the `one-shot` profile, so
- * no scheduled job, outbox replay, sync or settings bootstrap starts (package 3 review R5, package 8 review R2).
- */
 @Component
 @ConditionalOnBooleanProperty("portal.preflight.enabled")
 class PreflightRunner(private val preflight: Preflight, private val context: ConfigurableApplicationContext) : ApplicationRunner {

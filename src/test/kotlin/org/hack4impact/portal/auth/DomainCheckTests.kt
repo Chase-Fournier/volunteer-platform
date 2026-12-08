@@ -29,10 +29,10 @@ class DomainCheckTests {
 	@Test
 	fun `everything else is refused`() {
 		val domain = "hack4impact.org"
-		assertEquals("not a hack4impact.org account", DomainCheck.rejection(claims("ada@gmail.com", null), domain)) // consumer Gmail: no hd
-		assertEquals("not a hack4impact.org account", DomainCheck.rejection(claims("ada@umd.edu", "umd.edu"), domain)) // another Workspace
+		assertEquals("not a hack4impact.org account", DomainCheck.rejection(claims("ada@gmail.com", null), domain))
+		assertEquals("not a hack4impact.org account", DomainCheck.rejection(claims("ada@umd.edu", "umd.edu"), domain))
 		assertEquals("email not verified", DomainCheck.rejection(claims("ada@hack4impact.org", domain, verified = false), domain))
-		assertEquals("not a hack4impact.org address", DomainCheck.rejection(claims("ada@evil.example", domain), domain)) // hd and email disagree
+		assertEquals("not a hack4impact.org address", DomainCheck.rejection(claims("ada@evil.example", domain), domain))
 		assertEquals("no email in the Google account", DomainCheck.rejection(claims(null, domain), domain))
 	}
 }

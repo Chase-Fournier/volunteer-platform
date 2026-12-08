@@ -35,33 +35,22 @@ import java.util.UUID
 data class QueueTask(
 	val id: UUID,
 	val tool: String,
-	/**
-	 * create_account (a Google account to make by hand), check_account (a GitHub account linked to two people),
-	 * confirm_removals (a run held at the removal limit), add_member or remove_member (a change to make by hand),
-	 * create_resource (creation kept failing), resource_exists (decided with the resource's link endpoints), …
-	 */
 	val action: String,
 	val description: String,
 	val createdAt: OffsetDateTime,
 	val status: String,
 	val doneBy: String?,
 	val doneAt: OffsetDateTime?,
-	/** For confirm_removals: the held run it shows; sent back with "done". */
 	val runId: UUID? = null,
-	/** The resource a sync task is about (resource_exists: preview it at /api/national/resources/{id}/link). */
 	val resourceId: UUID? = null,
 )
 
-/** [action]: done (made by hand, or removals confirmed) or cancel. [runId]: the run a confirm_removals task showed. */
 data class TaskDecision(val action: String, val reason: String? = null, val runId: UUID? = null)
 
 data class ToolStatus(
 	val tool: String,
-	/** The kill switch: off = the tool isn't synced at all. */
 	val enabled: Boolean,
-	/** Planned only, never changed. Every tool starts in dry run. */
 	val dryRun: Boolean,
-	/** Whether this deployment can change the tool (its `…_WRITE` switch). Leaving dry run needs it. */
 	val writable: Boolean,
 	val pauseReason: String?,
 	val maxRemovals: Int,
@@ -85,11 +74,6 @@ data class DeadLetter(
 
 data class DeadLetterRef(val personId: UUID, val resourceId: UUID)
 
-/**
- * National controls: the admin queue, and for the sync (stage 2) each syncing tool's kill switch and dry run, dead
- * letters, and running every chapter now. National admins only (claim links are in the registration API, linking
- * resources in [NationalResourceController]).
- */
 @RestController
 @RequestMapping("/api/national")
 class NationalController(
@@ -122,7 +106,6 @@ class NationalController(
 		return queue.tasks()
 	}
 
-	/** The syncing tools (Slack, Google, GitHub, Vaultwarden) and their switches, in list order. */
 	@GetMapping("/tools")
 	fun tools(@AuthenticationPrincipal user: OidcUser): List<ToolStatus> {
 		national(user)
@@ -159,7 +142,6 @@ class NationalController(
 		return tools(user)
 	}
 
-	/** Tools this deployment can change: those with a write adapter (their `…_WRITE` switch is on). */
 	private fun writable(): Set<String> = writers.map { it.tool.name.lowercase() }.toSet()
 
 	@GetMapping("/dead-letters")
@@ -179,7 +161,6 @@ class NationalController(
 			}
 	}
 
-	/** Puts dead letters back in line: the next run tries them again. Without IDs, all of them. */
 	@PostMapping("/dead-letters/retry")
 	@Transactional
 	fun retry(@AuthenticationPrincipal user: OidcUser, @RequestBody(required = false) only: List<DeadLetterRef>?): List<DeadLetter> {
@@ -194,7 +175,6 @@ class NationalController(
 		return deadLetters(user)
 	}
 
-	/** Runs every tool for every chapter now, as its settings say (dry run or apply), through the outbox. */
 	@PostMapping("/sync/run")
 	@ResponseStatus(HttpStatus.ACCEPTED)
 	fun run(@AuthenticationPrincipal user: OidcUser) {

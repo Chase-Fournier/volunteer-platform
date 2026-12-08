@@ -26,10 +26,6 @@ import java.time.Duration
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 
-/**
- * Credentials for other services. As environment variables (from the vault, wiki decision 30) the names drop the
- * dashes, e.g. `PORTAL_ADAPTERS_GOOGLE_ENABLED`. Keys can be given inline or as a file path.
- */
 @ConfigurationProperties("portal.adapters")
 data class AdapterProperties(
 	val github: GitHub = GitHub(),
@@ -38,54 +34,31 @@ data class AdapterProperties(
 	val vaultwarden: Vaultwarden = Vaultwarden(),
 	val documenso: Documenso = Documenso(),
 ) {
-	/** The GitHub App on the national org (stage 2: teams and org invites). */
 	data class GitHub(
 		val enabled: Boolean = false,
 		val baseUrl: String = "https://api.github.com",
-		/** The national organization (wiki decision 78). */
 		val org: String = "",
 		val appId: String = "",
 		val installationId: String = "",
 		val privateKey: String = "",
-		/** Also change GitHub; the App then needs Members: Read and write. */
 		val write: Boolean = false,
 	)
 
-	/**
-	 * The H4I workspace's Slack app (stage 2, decision 79): [botToken] its bot token. [write]: also change Slack. Off
-	 * unless set, so a read-only env file can never change a tool.
-	 */
 	data class Slack(val enabled: Boolean = false, val baseUrl: String = "https://slack.com/api", val botToken: String = "", val write: Boolean = false)
 
-	/**
-	 * Google Workspace through one service account with domain-wide delegation, acting as [adminSubject]. [enabled]:
-	 * read (since stage 2, also the sync's groups). [write]: also change groups (stage 2); delegation must then allow the
-	 * group scope. [createAccounts]: create member accounts (stage 1).
-	 */
 	data class Google(
 		val enabled: Boolean = false,
 		val baseUrl: String = "https://admin.googleapis.com",
 		val adminSubject: String = "",
 		val serviceAccountKey: String = "",
-		/** Stage 2: the Workspace customer, for listing users and groups. */
 		val customer: String = "my_customer",
-		/** Stage 2: only users in this org unit are listed (a sandbox setting); empty = everyone. */
 		val orgUnitPath: String = "",
-		/** Stage 2, regex: only matching groups (address or name) are read or written (decision 61). Empty = every group (production). */
 		val groupScope: String = "",
-		/** Stage 2: also change Google groups. */
 		val write: Boolean = false,
-		/** Create member accounts on approval and claim; domain-wide delegation must allow the user scope. */
 		val createAccounts: Boolean = false,
-		/** Org-unit path: accounts are only created in (and deleted from) org units under it. Empty = any (production). */
 		val userScope: String = "",
 	)
 
-	/**
-	 * Registration agreements (Q52): [baseUrl] is the instance (`https://sign.hack4impact.org`), [token] a team API
-	 * token, [webhookSecret] the secret set on the team's webhook to `<portal>/api/webhooks/documenso`. [write]: also
-	 * send agreements; otherwise the portal only reads their status.
-	 */
 	data class Documenso(
 		val enabled: Boolean = false,
 		val baseUrl: String = "",
@@ -94,7 +67,6 @@ data class AdapterProperties(
 		val write: Boolean = false,
 	)
 
-	/** `vault.hack4impact.org` (stage 2: project collections, as the service admin with a personal API key). */
 	data class Vaultwarden(
 		val enabled: Boolean = false,
 		val baseUrl: String = "",
@@ -102,9 +74,7 @@ data class AdapterProperties(
 		val clientId: String = "",
 		val clientSecret: String = "",
 		val deviceId: String = "h4i-portal",
-		/** Local testing only: a CA certificate (PEM path) to trust instead of the JDK's. */
 		val trustedCertificate: String = "",
-		/** Also change Vaultwarden: needs the service admin's [masterPassword] to unlock the organization key. */
 		val write: Boolean = false,
 		val masterPassword: String = "",
 	)
@@ -121,8 +91,6 @@ class AdapterConfiguration {
 			baseUrl,
 			GoogleServiceAccountToken(inlineOrFile(serviceAccountKey), required("google.admin-subject", adminSubject), GoogleServiceAccountToken.USER_SCOPES),
 			orgUnitScope = userScope,
-			// Accounts are created while a lead's approval request waits: a rate limit fails at once and becomes a national
-			// task (approval still completes) rather than holding the request for minutes (review M11).
 			http = HttpJson(Tool.GOOGLE),
 		)
 	}
@@ -133,7 +101,6 @@ class AdapterConfiguration {
 		org.hack4impact.portal.adapters.documenso.DocumensoClient(required("documenso.base-url", baseUrl).trimEnd('/'), required("documenso.token", token))
 	}
 
-	/** Stage 2 (3-Slack): channels, members and users, read with a bot token. */
 	@Bean
 	@ConditionalOnBooleanProperty("portal.adapters.slack.enabled")
 	fun slackReadAdapter(p: AdapterProperties): ReadAdapter = with(p.slack) {
@@ -141,7 +108,6 @@ class AdapterConfiguration {
 		SlackReadAdapter(baseUrl, { token }, http = patient(Tool.SLACK))
 	}
 
-	/** Writes need the tool enabled and its own switch (`…_WRITE=true`); the tool's dry-run setting still applies on top. */
 	@Bean
 	@ConditionalOnBooleanProperty("portal.adapters.slack.write")
 	fun slackWriteAdapter(p: AdapterProperties): WriteAdapter = with(p.slack) {
@@ -150,7 +116,6 @@ class AdapterConfiguration {
 		SlackWriteAdapter(baseUrl, { token }, http = patient(Tool.SLACK))
 	}
 
-	/** Stage 2 (3-Google): users, groups and members, read with the read scopes. */
 	@Bean
 	@ConditionalOnBooleanProperty("portal.adapters.google.enabled")
 	fun googleReadAdapter(p: AdapterProperties): ReadAdapter = with(p.google) {
@@ -174,7 +139,6 @@ class AdapterConfiguration {
 		)
 	}
 
-	/** Stage 2 (3-GitHub): the national org's members, pending invitations, teams and team members, through the GitHub App. */
 	@Bean
 	@ConditionalOnBooleanProperty("portal.adapters.github.enabled")
 	fun gitHubReadAdapter(p: AdapterProperties): ReadAdapter = with(p.github) {
@@ -191,7 +155,6 @@ class AdapterConfiguration {
 	private fun gitHubToken(g: AdapterProperties.GitHub) =
 		GitHubAppToken(g.baseUrl, required("github.app-id", g.appId), required("github.installation-id", g.installationId), inlineOrFile(g.privateKey))
 
-	/** Stage 2 (3-Vaultwarden): the organization's members and collections, read with the service admin's API key. */
 	@Bean
 	@ConditionalOnBooleanProperty("portal.adapters.vaultwarden.enabled")
 	fun vaultwardenReadAdapter(p: AdapterProperties): ReadAdapter = with(p.vaultwarden) {
@@ -200,7 +163,6 @@ class AdapterConfiguration {
 		VaultwardenReadAdapter(url, required("vaultwarden.organization-id", organizationId), vaultwardenToken(this, url, http), http)
 	}
 
-	/** Also needs the service admin's master password, to unlock the organization key (collection names, confirming members). */
 	@Bean
 	@ConditionalOnBooleanProperty("portal.adapters.vaultwarden.write")
 	fun vaultwardenWriteAdapter(p: AdapterProperties): WriteAdapter = with(p.vaultwarden) {
@@ -216,12 +178,10 @@ class AdapterConfiguration {
 	private fun vaultwardenToken(v: AdapterProperties.Vaultwarden, url: String, http: HttpJson) =
 		VaultwardenApiKeyToken(url, required("vaultwarden.client-id", v.clientId), required("vaultwarden.client-secret", v.clientSecret), v.deviceId, http)
 
-	/** The tools' adapters wait out rate limits: syncs run in the background and would otherwise fail on large workspaces. */
 	private fun patient(tool: Tool) = HttpJson(tool, rateLimits = RateLimitPolicy.PATIENT)
 
 	private fun required(name: String, value: String) = value.ifBlank { error("portal.adapters.$name must be set when the adapter is enabled") }
 
-	/** A key given inline (PEM or JSON) or as a path to a file holding it. */
 	private fun inlineOrFile(value: String): String {
 		require(value.isNotBlank()) { "A key is required when the adapter is enabled" }
 		val trimmed = value.trim()
@@ -229,11 +189,9 @@ class AdapterConfiguration {
 	}
 }
 
-/** The organization's login, also when given as its URL or with a trailing slash ("hack4impact/", "https://github.com/hack4impact"). */
 internal fun githubOrg(value: String): String =
 	value.trim().removePrefix("https://").removePrefix("http://").removePrefix("www.").removePrefix("github.com/").trim('/').substringBefore('/')
 
-/** Vaultwarden's client: [AdapterProperties.Vaultwarden.trustedCertificate] (local testing) replaces the JDK's trusted CAs. */
 internal fun vaultwardenHttp(v: AdapterProperties.Vaultwarden): HttpJson =
 	if (v.trustedCertificate.isBlank()) HttpJson(Tool.VAULTWARDEN, rateLimits = RateLimitPolicy.PATIENT)
 	else HttpJson(Tool.VAULTWARDEN, client = trusting(v.trustedCertificate), rateLimits = RateLimitPolicy.PATIENT)

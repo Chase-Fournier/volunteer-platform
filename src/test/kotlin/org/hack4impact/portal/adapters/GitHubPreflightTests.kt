@@ -14,7 +14,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import kotlin.test.assertEquals
 
-/** GitHub's preflight (3-GitHub): the App installation's Members permission, FAIL when under-granted and OK when it can write. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class GitHubPreflightTests {
 	private val server = WireMockServer(options().dynamicPort()).apply { start() }

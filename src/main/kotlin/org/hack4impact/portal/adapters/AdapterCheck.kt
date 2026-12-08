@@ -9,10 +9,6 @@ import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.stereotype.Component
 import kotlin.system.exitProcess
 
-/**
- * Connects to every enabled tool and reports what it can read: the step 4 finish line ("each adapter lists real
- * members in its sandbox"). Read-only. Prints counts and a few sample logins and names.
- */
 object AdapterCheck {
 	data class Result(val ok: Boolean, val report: String)
 
@@ -41,7 +37,6 @@ object AdapterCheck {
 	}
 }
 
-/** `./gradlew bootRun -PenvFile=<.env> --args='--spring.profiles.active=adapter-check'` */
 @Component
 @ConditionalOnBooleanProperty("portal.adapters.check")
 class AdapterCheckRunner(private val adapters: List<ReadAdapter>, private val context: ConfigurableApplicationContext) : ApplicationRunner {

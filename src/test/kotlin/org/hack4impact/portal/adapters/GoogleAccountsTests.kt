@@ -36,8 +36,8 @@ class GoogleAccountsTests {
 		assertEquals("member", GoogleAccounts.localPart("李"))
 		assertEquals(listOf("ada", "ada.lovelace", "a.lovelace", "ada2", "ada3"), GoogleAccounts.candidates("Ada", "Lovelace").take(5))
 		assertEquals(listOf("zoeann", "zoeann.ohare", "z.ohare", "zoeann2"), GoogleAccounts.candidates("Zoë-Ann", "O'Hare").take(4))
-		assertEquals(listOf("cher", "cher2"), GoogleAccounts.candidates("Cher", "").take(2)) // no last name: numbers only
-		assertEquals(listOf("a", "a.bo", "a2"), GoogleAccounts.candidates("A", "Bo").take(3)) // "a.bo" twice is tried once
+		assertEquals(listOf("cher", "cher2"), GoogleAccounts.candidates("Cher", "").take(2))
+		assertEquals(listOf("a", "a.bo", "a2"), GoogleAccounts.candidates("A", "Bo").take(3))
 
 		server.stubFor(get(com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching("$users/.*")).atPriority(9).willReturn(aResponse().withStatus(404).withBody("{}")))
 		server.stubFor(post(urlEqualTo(users)).willReturn(aResponse().withHeader("Content-Type", "application/json").withBody("""{"id":"g1"}""")))
@@ -50,7 +50,7 @@ class GoogleAccountsTests {
 		exists("a.lovelace@umd.hack4impact.org")
 		assertEquals("ada2@umd.hack4impact.org", create())
 		exists("ada2@umd.hack4impact.org")
-		val account = accounts.create("Ada", "Lovelace", "UMD.hack4impact.org", "/Sandbox/E2E", "ada@personal.test") { it == "ada3@umd.hack4impact.org" } // the portal holds it
+		val account = accounts.create("Ada", "Lovelace", "UMD.hack4impact.org", "/Sandbox/E2E", "ada@personal.test") { it == "ada3@umd.hack4impact.org" }
 		assertEquals("ada4@umd.hack4impact.org", account.email)
 		assertEquals(16, account.temporaryPassword.length)
 	}
@@ -58,7 +58,7 @@ class GoogleAccountsTests {
 	@Test
 	fun `accounts are only created in, and deleted from, org units inside the scope`() {
 		assertFailsWith<Rejected> { accounts.create("Ada", "L", "hack4impact.org", "/UMD", null) }
-		assertFailsWith<Rejected> { accounts.create("Ada", "L", "hack4impact.org", "/SandboxNot", null) } // a path boundary, not a prefix
+		assertFailsWith<Rejected> { accounts.create("Ada", "L", "hack4impact.org", "/SandboxNot", null) }
 		exists("real@hack4impact.org", ou = "/UMD")
 		assertFailsWith<Rejected> { accounts.delete("real@hack4impact.org") }
 		exists("e2e@hack4impact.org", ou = "/Sandbox/E2E")
@@ -76,6 +76,6 @@ class GoogleAccountsTests {
 		loose.create("Ada", "L", "hack4impact.org", "Sandbox/E2E", null)
 		server.verify(com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor(urlEqualTo(users))
 			.withRequestBody(com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath("$.orgUnitPath", com.github.tomakehurst.wiremock.client.WireMock.equalTo("/Sandbox/E2E"))))
-		assertFailsWith<Rejected> { loose.create("Ada", "L", "hack4impact.org", "UMD", null) } // the scope still holds
+		assertFailsWith<Rejected> { loose.create("Ada", "L", "hack4impact.org", "UMD", null) }
 	}
 }

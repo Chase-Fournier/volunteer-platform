@@ -8,12 +8,6 @@ import java.util.regex.*;
 import javax.crypto.*;
 import javax.crypto.spec.*;
 
-/**
- * Sets up a throwaway local Vaultwarden (1.37) for the portal's Vaultwarden adapter (wiki: steps/stage-2/package-3-vaultwarden):
- * registers a PBKDF2 service admin and two members (example.test, local-only passwords), creates an organization as the
- * admin, and prints the env lines the portal needs, API key and master password included. Run by
- * scripts/vaultwarden-local.sh; uses the same Bitwarden client-side crypto as adapters/vaultwarden/VaultwardenCrypto.kt.
- */
 public class VaultwardenLocal {
   static final String BASE = System.getenv().getOrDefault("VW", "http://127.0.0.1:8090");
   static final HttpClient http = HttpClient.newHttpClient();
@@ -25,7 +19,6 @@ public class VaultwardenLocal {
   static byte[] masterKey(String pw, String email, int it) throws Exception {
     return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(new PBEKeySpec(pw.toCharArray(), email.toLowerCase().getBytes(), it, 256)).getEncoded();
   }
-  /** PBKDF2-SHA256, one iteration, password = master key bytes, salt = password. */
   static String passwordHash(byte[] mk, String pw) throws Exception { return b64.encodeToString(hmac(mk, cat(pw.getBytes(StandardCharsets.UTF_8), new byte[]{0,0,0,1}))); }
   static byte[] stretch(byte[] mk) throws Exception { return cat(hmac(mk, cat("enc".getBytes(), new byte[]{1})), hmac(mk, cat("mac".getBytes(), new byte[]{1}))); }
   static String enc(byte[] plain, byte[] key) throws Exception {
@@ -59,7 +52,6 @@ public class VaultwardenLocal {
     byte[] mk = masterKey(pw, email, it);
     byte[] userKey = random(64);
     KeyPair kp = rsaPair();
-    // Vaultwarden 1.37: two steps; without SMTP the verification token comes back in the first response (a JSON string).
     String verify = json("/identity/accounts/register/send-verification-email", "{\"email\":\"" + email + "\",\"name\":\"" + email + "\",\"receiveMarketingEmails\":false}", null).trim().replace("\"", "");
     json("/identity/accounts/register/finish", "{\"email\":\"" + email + "\",\"emailVerificationToken\":\"" + verify + "\",\"masterPasswordHash\":\"" + passwordHash(mk, pw) + "\",\"userSymmetricKey\":\"" + enc(userKey, stretch(mk))
       + "\",\"kdf\":0,\"kdfIterations\":" + it + ",\"userAsymmetricKeys\":{\"publicKey\":\"" + b64.encodeToString(kp.getPublic().getEncoded()) + "\",\"encryptedPrivateKey\":\"" + enc(kp.getPrivate().getEncoded(), userKey) + "\"}}", null);

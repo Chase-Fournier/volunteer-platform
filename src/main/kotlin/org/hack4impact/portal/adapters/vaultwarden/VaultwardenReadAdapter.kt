@@ -16,12 +16,6 @@ import tools.jackson.databind.JsonNode
 import java.time.Clock
 import java.time.Instant
 
-/**
- * Reads one Vaultwarden organization over its web API as the service admin: members with their status,
- * collections, and who can reach each collection directly or through a group. Collection names are
- * end-to-end encrypted, so resources are named by ID or external ID (collections the portal creates carry their
- * name as external ID). Writes: [VaultwardenWriteAdapter].
- */
 class VaultwardenReadAdapter(
 	private val baseUrl: String,
 	private val organizationId: String,
@@ -34,9 +28,9 @@ class VaultwardenReadAdapter(
 	override fun accounts(): List<ToolAccount> = list("$org/users").map {
 		val state = when (it.path("status").asInt()) {
 			0 -> AccountState.INVITED
-			1 -> AccountState.ACCEPTED // accepted, waiting for an admin to confirm (share the org key)
+			1 -> AccountState.ACCEPTED
 			2 -> AccountState.ACTIVE
-			else -> AccountState.SUSPENDED // -1: revoked
+			else -> AccountState.SUSPENDED
 		}
 		ToolAccount(it.text("id"), it.text("email"), it.text("email"), it.text("name"), state)
 	}
@@ -50,7 +44,6 @@ class VaultwardenReadAdapter(
 			group.text("id")!! to group.path("collections").firstOrNull { it.text("id") == resourceId }?.let(::access)
 		}
 		return list("$org/users?includeCollections=true&includeGroups=true").mapNotNull { member ->
-			// Confirmed owners and admins reach every collection through their role (decision 107).
 			if (member.path("type").isNumber && member.path("type").asInt() in setOf(0, 1) && member.path("status").asInt() == 2) {
 				return@mapNotNull ResourceMember(member.text("id")!!, Access.ADMIN, implicit = true)
 			}
@@ -70,10 +63,6 @@ class VaultwardenReadAdapter(
 		http.get(url, mapOf("Authorization" to "Bearer ${token()}")).body.path("data").toList()
 }
 
-/**
- * Access tokens for the service admin's personal API key (client_credentials, scope "api"). Vaultwarden
- * requires device fields on this grant; the portal identifies itself as one fixed device.
- */
 class VaultwardenApiKeyToken(
 	private val baseUrl: String,
 	private val clientId: String,
@@ -87,7 +76,6 @@ class VaultwardenApiKeyToken(
 	@Synchronized
 	override fun invoke(): String {
 		cached?.let { (token, expires) -> if (clock.instant().isBefore(expires.minusSeconds(60))) return token }
-		// A wrong client ID or secret is HTTP 400 invalid_client here, not 401: report it as bad credentials.
 		val body = try { requestToken() } catch (e: Rejected) { throw AuthFailed(Tool.VAULTWARDEN, "API key rejected (${e.message})") }
 		val token = body.text("access_token")!!
 		cached = token to clock.instant().plusSeconds(body.path("expires_in").asLong(3600))

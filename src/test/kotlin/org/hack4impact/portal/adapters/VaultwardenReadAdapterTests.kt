@@ -43,7 +43,6 @@ class VaultwardenReadAdapterTests : WireMockContract() {
 
 	override fun stub(sandbox: Sandbox): VaultwardenReadAdapter = stub(sandbox, groups = emptyList())
 
-	/** [groups]: (group ID, its collection access, member IDs). */
 	private fun stub(sandbox: Sandbox, groups: List<Triple<String, String, List<String>>>): VaultwardenReadAdapter {
 		val api = "/api/organizations/$org"
 		fun list(items: List<String>) = """{"data":${items.joinToString(",", "[", "]")},"object":"list","continuationToken":null}"""

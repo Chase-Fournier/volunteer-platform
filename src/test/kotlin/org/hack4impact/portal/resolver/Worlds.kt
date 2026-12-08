@@ -3,11 +3,6 @@ package org.hack4impact.portal.resolver
 import java.util.UUID
 import kotlin.random.Random
 
-/**
- * Builds random but well-formed worlds for property tests. Pools are small on purpose (few chapters, tags and
- * roles) so generated worlds collide often: shared resources, people in two chapters, rules overlapping
- * projects, members of another chapter's project.
- */
 class Worlds(seed: Long) {
 	private val random = Random(seed)
 	private fun id() = UUID(random.nextLong(), random.nextLong())
@@ -68,14 +63,12 @@ class Worlds(seed: Long) {
 		return World(persons, projs, roles, members, res, projectResources, chapterResources, ruleList, sensitiveTools = setOf(Tool.GITHUB, Tool.VAULTWARDEN))
 	}
 
-	/** The same world with every list in a different order. */
 	fun shuffled(world: World) = World(
 		world.people.shuffled(random), world.projects.shuffled(random), world.projectRoles.shuffled(random),
 		world.members.shuffled(random), world.resources.shuffled(random), world.projectResources.shuffled(random),
 		world.chapterResources.shuffled(random), world.rules.shuffled(random), world.sensitiveTools,
 	)
 
-	/** Random actual tool state and sync records: some of the desired grants, some other pairs, some stale reasons. */
 	fun actualState(world: World, desired: Resolution): Pair<List<Membership>, Map<Pair<UUID, UUID>, List<Reason>>> {
 		val pairs = world.people.flatMap { p -> world.resources.map { p.id to it.id } }
 		val present = (some(desired.grants.map { it.personId to it.resourceId }, 0.6) + some(pairs, 0.2))

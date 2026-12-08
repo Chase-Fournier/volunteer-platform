@@ -46,7 +46,6 @@ class GitHubWriteAdapterTests {
 		server.stubFor(post(urlEqualTo("/orgs/$org/teams")).willReturn(json(422, """{"message":"Validation Failed","errors":[{"message":"Name must be unique for this org"}]}""")))
 		val taken = assertFailsWith<Rejected> { adapter.create("umd-rise-dc") }
 		assertContains(taken.message!!, "adopt it instead")
-		// Recognized as "already exists", so it goes to national instead of being retried (2026-11-09 review L1).
 		assertEquals(true, ExistingResources.alreadyExists(taken))
 	}
 
@@ -85,7 +84,7 @@ class GitHubWriteAdapterTests {
 		server.stubFor(delete(urlEqualTo("/orgs/$org/teams/umd-rise-dc/memberships/ada")).willReturn(json(404, """{"message":"Not Found"}""")))
 		adapter.revoke("umd-rise-dc", "1001")
 		server.stubFor(get(urlEqualTo("/user/404404")).willReturn(json(404, """{"message":"Not Found"}""")))
-		adapter.revoke("umd-rise-dc", "404404") // a deleted account: nothing to do
+		adapter.revoke("umd-rise-dc", "404404")
 	}
 
 	@Test

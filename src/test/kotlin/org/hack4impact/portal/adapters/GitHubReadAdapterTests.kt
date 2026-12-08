@@ -44,7 +44,6 @@ class GitHubReadAdapterTests : WireMockContract() {
 		return GitHubReadAdapter(server.baseUrl(), org, { token }, pageSize = 2)
 	}
 
-	/** Pages of two, linked with GitHub's Link header. */
 	private fun paged(path: String, items: List<String>) {
 		val first = path + (if ('?' in path) "&" else "?") + "per_page=2"
 		val pages = pagesOf(items)

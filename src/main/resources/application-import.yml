@@ -1,5 +1,3 @@
-# One-off member-DB import: `./gradlew bootRun --args='--spring.profiles.active=import'`.
-# Without MEMBER_DB_* set, it reads the fake member DB that compose.yaml starts on port 5433.
 spring:
   main:
     web-application-type: none

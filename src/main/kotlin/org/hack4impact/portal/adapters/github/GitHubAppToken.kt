@@ -11,10 +11,6 @@ import java.time.Clock
 import java.time.Instant
 import java.util.Base64
 
-/**
- * Installation access tokens for a GitHub App: signs a short-lived JWT with the app's private key, exchanges it
- * for an installation token, and reuses that until a minute before it expires.
- */
 class GitHubAppToken(
 	private val baseUrl: String,
 	private val appId: String,
@@ -38,7 +34,6 @@ class GitHubAppToken(
 		return token
 	}
 
-	/** RS256 JWT as GitHub requires: issued a minute ago (clock skew), valid nine minutes, issuer = app ID. */
 	internal fun jwt(): String {
 		val now = clock.instant().epochSecond
 		val encoder = Base64.getUrlEncoder().withoutPadding()
@@ -52,7 +47,6 @@ class GitHubAppToken(
 	}
 
 	companion object {
-		/** Reads a PEM private key. GitHub issues PKCS#1 ("BEGIN RSA PRIVATE KEY"), which the JDK can't read, so it's wrapped as PKCS#8. */
 		fun rsaPrivateKey(pem: String): PrivateKey {
 			val der = Base64.getMimeDecoder().decode(pem.lines().filterNot { it.startsWith("-----") }.joinToString(""))
 			val pkcs8 = if ("BEGIN RSA PRIVATE KEY" in pem) wrapPkcs1(der) else der

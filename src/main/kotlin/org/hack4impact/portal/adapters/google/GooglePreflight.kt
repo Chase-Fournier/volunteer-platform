@@ -8,17 +8,11 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProp
 import org.springframework.stereotype.Component
 import java.io.File
 
-/**
- * Preflight for Google groups (stage 2, package 8's plan): domain-wide delegation grants a token for the read scopes
- * and, with the write switch, the group write scope. Google refuses a token for scopes delegation doesn't allow
- * (`unauthorized_client`), so asking for one shows what's granted without trying a write.
- */
 @Component
 @ConditionalOnBooleanProperty("portal.adapters.google.enabled")
 class GooglePreflight(private val adapters: AdapterProperties) : ToolPreflight {
 	override val tool = Tool.GOOGLE
 
-	/** A token for [scopes], or an exception saying why not. Tests replace it. */
 	internal var token: (List<String>) -> String = { scopes ->
 		val google = adapters.google
 		val key = google.serviceAccountKey.trim().let { if (it.startsWith("{")) it else File(it).readText() }
@@ -40,7 +34,6 @@ class GooglePreflight(private val adapters: AdapterProperties) : ToolPreflight {
 		)
 	}
 
-	/** Null when Google gives a token for [scopes]; else why not. */
 	private fun granted(scopes: List<String>): String? = try {
 		token(scopes)
 		null

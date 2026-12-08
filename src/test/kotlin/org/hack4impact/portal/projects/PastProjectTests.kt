@@ -27,10 +27,6 @@ import org.springframework.test.web.servlet.put
 import java.util.UUID
 import kotlin.test.assertEquals
 
-/**
- * Linking a new project to a past one in the member database (decision 168), against the fake member database: its
- * projects are RISE DC Portal and Food Bank App (with engagements), Orphan Project (none) and a deleted one.
- */
 @Import(TestcontainersConfiguration::class)
 @SpringBootTest(properties = ["portal.sync.on-request=false"])
 @AutoConfigureMockMvc
@@ -84,7 +80,7 @@ class PastProjectTests(@Autowired private val mvc: MockMvc, @Autowired private v
 			jsonPath("$.pastProjectId") { value(ORPHAN) }
 		}
 		assertEquals(true, dsl.select(PROJECT.MEMBER_DB_LINKED).from(PROJECT).where(PROJECT.SLUG.eq("revived")).fetchSingle().value1())
-		mvc.get("/api/chapters/umd/past-projects") { with(lena) }.andExpect { jsonPath("$.length()") { value(0) } } // linked now
+		mvc.get("/api/chapters/umd/past-projects") { with(lena) }.andExpect { jsonPath("$.length()") { value(0) } }
 		create("Again", ORPHAN).andExpect { status { isUnprocessableContent() } }
 	}
 
@@ -96,7 +92,7 @@ class PastProjectTests(@Autowired private val mvc: MockMvc, @Autowired private v
 			content = """{"name":"Revived","partnerId":"$partner"${past?.let { ""","pastProjectId":"$it"""" } ?: ""}}"""
 		} }
 		edit(ORPHAN).andExpect { jsonPath("$.pastProjectId") { value(ORPHAN) } }
-		edit(ORPHAN).andExpect { status { isOk() } } // unchanged is fine
+		edit(ORPHAN).andExpect { status { isOk() } }
 		mvc.post("/api/chapters/umd/projects/revived/status") { with(lena); with(csrf()); contentType = MediaType.APPLICATION_JSON; content = """{"status":"active"}""" }
 			.andExpect { status { isOk() } }
 		edit(null).andExpect { status { isUnprocessableContent() } }

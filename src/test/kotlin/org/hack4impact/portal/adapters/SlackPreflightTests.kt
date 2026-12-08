@@ -15,7 +15,6 @@ import org.junit.jupiter.api.TestInstance
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Slack's preflight (3-Slack): the bot's scopes from `auth.test`, FAIL when under-granted and OK when all are there. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class SlackPreflightTests {
 	private val server = WireMockServer(options().dynamicPort()).apply { start() }

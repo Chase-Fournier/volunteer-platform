@@ -33,17 +33,10 @@ import kotlin.system.exitProcess
 data class SandboxCheckProperties(
 	val enabled: Boolean = false,
 	val fixture: String = "sandbox-fixture.yml",
-	/** Must be true: the check empties the local portal database before loading the fixture. */
 	val resetDatabase: Boolean = false,
-	/** Print every account and resource membership the adapters see (sandbox data), to help write a fixture. */
 	val discover: Boolean = false,
 )
 
-/**
- * Stage 2 package 9 (the full portal's step 6 finish line): loads a known portal state from a fixture into an emptied
- * LOCAL database, runs a dry run against the real sandboxes, and compares the planned diff with the fixture's `expect`
- * list, per tool. Run with scripts/sandbox-check.sh.
- */
 @Component
 @ConditionalOnBooleanProperty("portal.sandbox-check.enabled")
 class SandboxCheck(
@@ -75,7 +68,6 @@ class SandboxCheck(
 	@Suppress("UNCHECKED_CAST")
 	fun check(): Boolean {
 		if (properties.discover) {
-			// Read-only: shows what the sandboxes contain, without touching the database or needing a fixture.
 			log.info("{}", discover(adapters))
 			return true
 		}
@@ -95,7 +87,6 @@ class SandboxCheck(
 			"lead" to insertRole("Project Manager", true),
 		)
 
-		// Resources: matched in the tool by name or external ID.
 		val resources = (fixture["resources"] as List<Map<String, Any?>>).associate { r ->
 			val tool = Tool.valueOf((r["tool"] as String).uppercase())
 			val adapter = tools[tool] ?: error("resource ${r["key"]}: the $tool adapter isn't enabled")
@@ -139,7 +130,6 @@ class SandboxCheck(
 		val usedTools = (fixture["resources"] as List<Map<String, Any?>>).map { Tool.valueOf((it["tool"] as String).uppercase()) }.toSet()
 		var ok = true
 		for (run in engine.dryRun("manual", usedTools)) {
-			// Unmatched accounts are expected per resource; their account IDs aren't known in advance.
 			val actual = dsl.selectFrom(SYNC_CHANGE).where(SYNC_CHANGE.RUN_ID.eq(run.runId)).fetch().map {
 				Expected(it.kind!!, if (it.kind == "unmatched_account") null else it.personId?.let(personNames::get), resourceKeys[it.resourceId] ?: "?")
 			}.toSet()

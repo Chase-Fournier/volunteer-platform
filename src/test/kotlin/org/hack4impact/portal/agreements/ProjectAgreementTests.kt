@@ -67,7 +67,6 @@ class ProjectAgreementMail : MailSender {
 @TestConfiguration(proxyBeanMethods = false)
 class ProjectAgreementFakes {
 	companion object {
-		/** Fake Documenso (envelope API v2). */
 		val documenso = WireMockServer(options().dynamicPort()).apply { start() }
 	}
 
@@ -76,10 +75,6 @@ class ProjectAgreementFakes {
 	fun agreementMail() = ProjectAgreementMail()
 }
 
-/**
- * Stage 2 package 6: project agreements through a fake Documenso, from sending to the signature releasing the GitHub
- * team and vault collection (the full portal's step 11 tests). Registration agreements are stage 1's `AgreementTests`.
- */
 @Import(TestcontainersConfiguration::class, ProjectAgreementFakes::class)
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -138,7 +133,6 @@ class ProjectAgreementTests(
 	private fun stubJson(path: String, body: String, method: String = "GET") =
 		server.stubFor((if (method == "GET") get(urlPathEqualTo(path)) else post(urlPathEqualTo(path))).willReturn(aResponse().withHeader("Content-Type", "application/json").withBody(body)))
 
-	/** An envelope as Documenso returns it: one signer, one PDF. */
 	private fun envelope(id: String, status: String, signing: String = "NOT_SIGNED", rejection: String? = null) = stubJson(
 		"/api/v2/envelope/$id",
 		"""{"id":"$id","status":"$status","externalId":null,"completedAt":${if (status == "COMPLETED") "\"2026-10-11T12:00:00.000Z\"" else "null"},
@@ -151,7 +145,6 @@ class ProjectAgreementTests(
 
 	private fun addAda() = json("/api/chapters/umd/projects/rise-dc/members", """{"personId":"$ada","roleId":"$developer"}""", as_ = "lena@hack4impact.org").andExpect { status { isOk() } }
 
-	/** Whether the resolver gives Ada the project's GitHub team, or holds it for the agreement. */
 	private fun adaHasTeam() = org.hack4impact.portal.resolver.Resolver.resolve(worlds.load().world).grants.any { it.personId == ada && it.resourceId == team }
 
 	@BeforeEach
@@ -166,12 +159,10 @@ class ProjectAgreementTests(
 		project = dsl.insertInto(PROJECT).set(PROJECT.CHAPTER_ID, umd).set(PROJECT.NAME, "RISE DC").set(PROJECT.SLUG, "rise-dc").set(PROJECT.STATUS, "active")
 			.returningResult(PROJECT.ID).fetchSingle().value1()!!
 		developer = dsl.insertInto(PROJECT_ROLE).set(PROJECT_ROLE.NAME, "Developer").returningResult(PROJECT_ROLE.ID).fetchSingle().value1()!!
-		// The project's GitHub team, held until the agreement is signed (as the template sets it up).
 		team = dsl.insertInto(RESOURCE).set(RESOURCE.TOOL, "github").set(RESOURCE.NAME, "umd-rise-dc").set(RESOURCE.CHAPTER_ID, umd).returningResult(RESOURCE.ID).fetchSingle().value1()!!
 		dsl.insertInto(PROJECT_RESOURCE).set(PROJECT_RESOURCE.PROJECT_ID, project).set(PROJECT_RESOURCE.RESOURCE_ID, team).set(PROJECT_RESOURCE.AUDIENCE, "team")
 			.set(PROJECT_RESOURCE.ACCESS_LEVEL, "write").set(PROJECT_RESOURCE.REQUIRES_AGREEMENT, true).execute()
 		template("project", "tmpl-project")
-		// The template's signer placeholder, a new envelope, its PDF, and Documenso's reminder and cancel.
 		stubJson("/api/v2/envelope/tmpl-project", """{"id":"tmpl-project","type":"TEMPLATE","status":"DRAFT","recipients":[{"id":7,"role":"SIGNER","email":"","token":"x","signingStatus":"NOT_SIGNED"}],"envelopeItems":[]}""")
 		stubJson("/api/v2/envelope/use", """{"id":"env-1","recipients":[]}""", "POST")
 		envelope("env-1", "PENDING")
@@ -182,24 +173,24 @@ class ProjectAgreementTests(
 
 	@Test
 	fun `joining a project sends the agreement, and the signature releases gated access and archives the PDF`() {
-		assertEquals(0, dsl.fetchCount(TOOL_SETTING, TOOL_SETTING.TOOL.eq("documenso"))) // stage 1's gate: no tool setting, and it still sends
+		assertEquals(0, dsl.fetchCount(TOOL_SETTING, TOOL_SETTING.TOOL.eq("documenso")))
 		addAda()
 		assertEquals(1, agreements.pass().sent)
 		val sent = server.allServeEvents.single { it.request.url == "/api/v2/envelope/use" }.request
 		assertEquals("api_test", sent.getHeader("Authorization"))
 		val payload = HttpJson.MAPPER.readTree(Regex("""name="payload"\r\n\r\n(.*)\r\n--""", RegexOption.DOT_MATCHES_ALL).find(sent.bodyAsString)!!.groupValues[1])
 		assertEquals("tmpl-project", payload.path("envelopeId").asString())
-		assertEquals(7, payload.path("recipients")[0].path("id").asInt()) // the template's signer, filled with Ada
+		assertEquals(7, payload.path("recipients")[0].path("id").asInt())
 		assertEquals("ada@hack4impact.org", payload.path("recipients")[0].path("email").asString())
 		assertEquals("Project agreement: RISE DC", payload.path("override").path("title").asString())
 		assertEquals("EMAIL", payload.path("override").path("distributionMethod").asString())
-		assertTrue("https://portal.example/agreements/${agreement().id}" in sent.bodyAsString) // back to the frontend's agreement page
+		assertTrue("https://portal.example/agreements/${agreement().id}" in sent.bodyAsString)
 		with(agreement()) {
 			assertEquals("sent", status)
 			assertEquals("env-1", documensoDocumentId)
 		}
 		agreements.pass()
-		assertEquals("pending", memberStatus()) // still pending in Documenso
+		assertEquals("pending", memberStatus())
 		assertEquals(false, adaHasTeam())
 		mvc.get("/api/chapters/umd/projects/rise-dc") { with(signedIn("lena@hack4impact.org")) }.andExpect { jsonPath("$.members[?(@.name == 'Ada Test')].agreement.status") { value("sent") } }
 
@@ -207,8 +198,8 @@ class ProjectAgreementTests(
 		val syncs = { dsl.fetchCount(dsl.selectFrom("portal.event_publication").where("serialized_event LIKE '%\"trigger\":\"agreement\"%'")) }
 		agreements.pass()
 		assertEquals("signed", memberStatus())
-		assertTrue(adaHasTeam()) // the resolver now releases the GitHub team and vault collection
-		assertEquals(1, syncs()) // and a sync of those tools is asked for
+		assertTrue(adaHasTeam())
+		assertEquals(1, syncs())
 		with(agreement()) {
 			assertEquals("signed", status)
 			assertEquals("database", pdfLocation)
@@ -220,10 +211,10 @@ class ProjectAgreementTests(
 			status { isOk() }
 			content { contentType(MediaType.APPLICATION_PDF) }
 		}
-		mvc.get("/api/agreements/$id/pdf") { with(signedIn("vic@hack4impact.org")) }.andExpect { status { isForbidden() } } // a viewer
-		mvc.get("/api/agreements/$id/pdf") { with(signedIn("ada@hack4impact.org")) }.andExpect { status { isOk() } } // the signer
+		mvc.get("/api/agreements/$id/pdf") { with(signedIn("vic@hack4impact.org")) }.andExpect { status { isForbidden() } }
+		mvc.get("/api/agreements/$id/pdf") { with(signedIn("ada@hack4impact.org")) }.andExpect { status { isOk() } }
 		mvc.get("/api/chapters/umd/projects/rise-dc/activity") { with(signedIn("lena@hack4impact.org")) }.andExpect {
-			jsonPath("$.items[?(@.kind == 'agreement')].text") { value("Ada Test signed the project agreement") } // dated when Documenso says it was signed
+			jsonPath("$.items[?(@.kind == 'agreement')].text") { value("Ada Test signed the project agreement") }
 		}
 	}
 
@@ -235,14 +226,14 @@ class ProjectAgreementTests(
 		mvc.get("/api/me/home") { with(signedIn("ada@hack4impact.org")) }.andExpect {
 			jsonPath("$.agreements[0].project") { value("RISE DC") }
 			jsonPath("$.agreements[0].canSign") { value(true) }
-			jsonPath("$.access[?(@.tool == 'github')].state") { value("after_agreement") } // the agreement can be sent here
+			jsonPath("$.access[?(@.tool == 'github')].state") { value("after_agreement") }
 			jsonPath("$.access[?(@.tool == 'github')].reasons[0]") { value("After you sign the RISE DC agreement") }
 		}
 		json("/api/me/agreements/$id/sign", "{}", as_ = "ada@hack4impact.org").andExpect { jsonPath("$.url") { value("${server.baseUrl()}/sign/tok-env-1") } }
-		json("/api/me/agreements/$id/sign", "{}", as_ = "lena@hack4impact.org").andExpect { status { isNotFound() } } // not hers
+		json("/api/me/agreements/$id/sign", "{}", as_ = "lena@hack4impact.org").andExpect { status { isNotFound() } }
 		envelope("env-1", "COMPLETED", "SIGNED")
 		agreements.pass()
-		json("/api/me/agreements/$id/sign", "{}", as_ = "ada@hack4impact.org").andExpect { status { isConflict() } } // signed already
+		json("/api/me/agreements/$id/sign", "{}", as_ = "ada@hack4impact.org").andExpect { status { isConflict() } }
 	}
 
 	@Test
@@ -266,7 +257,7 @@ class ProjectAgreementTests(
 		assertEquals("pending", memberStatus())
 		mvc.post("/api/webhooks/documenso") { contentType = MediaType.APPLICATION_JSON; content = hook; header("X-Documenso-Secret", SECRET) }.andExpect { status { isAccepted() } }
 		val until = System.currentTimeMillis() + 10_000
-		while (memberStatus() != "signed" && System.currentTimeMillis() < until) Thread.sleep(100) // handled after the request, in the background
+		while (memberStatus() != "signed" && System.currentTimeMillis() < until) Thread.sleep(100)
 		assertEquals("signed", memberStatus())
 	}
 
@@ -277,12 +268,12 @@ class ProjectAgreementTests(
 		dsl.update(AGREEMENT).set(AGREEMENT.SENT_AT, OffsetDateTime.now().minusDays(4)).execute()
 		assertEquals(1, agreements.pass().reminded)
 		server.verify(1, postRequestedFor(urlEqualTo("/api/v2/envelope/redistribute")).withRequestBody(containing("\"recipients\":[70]")))
-		assertEquals(0, agreements.pass().reminded) // not again until remind-every has passed
+		assertEquals(0, agreements.pass().reminded)
 		dsl.update(AGREEMENT).set(AGREEMENT.SENT_AT, OffsetDateTime.now().minusDays(8)).execute()
 		agreements.pass()
 		assertTrue(mail.sent.single { it.to == "lena@hack4impact.org" }.subject.contains("hasn't signed the RISE DC agreement"))
 		agreements.pass()
-		assertEquals(1, mail.sent.count { it.to == "lena@hack4impact.org" }) // once
+		assertEquals(1, mail.sent.count { it.to == "lena@hack4impact.org" })
 
 		mvc.delete("/api/chapters/umd/projects/rise-dc/members/$ada") { with(csrf()); with(signedIn("lena@hack4impact.org")) }.andExpect { status { isOk() } }
 		assertEquals(1, agreements.pass().voided)
@@ -298,12 +289,10 @@ class ProjectAgreementTests(
 		agreements.pass()
 		assertEquals("declined", agreement().status)
 		assertTrue(mail.sent.single { it.to == "lena@hack4impact.org" }.text.contains("I need to read it with my advisor"))
-		// The next pass doesn't send a new envelope (second review M1).
 		server.resetRequests()
 		agreements.pass()
 		server.verify(0, postRequestedFor(urlEqualTo("/api/v2/envelope/use")))
 
-		// Signed for this project before, left, and came back: no new envelope.
 		dsl.update(AGREEMENT).set(AGREEMENT.STATUS, "signed").execute()
 		mvc.delete("/api/chapters/umd/projects/rise-dc/members/$ada") { with(csrf()); with(signedIn("lena@hack4impact.org")) }
 		addAda()
@@ -323,7 +312,7 @@ class ProjectAgreementTests(
 		json("/api/national/agreement-templates", """{"kind":"project","name":"Project agreement 2027","documensoTemplateId":"https://sign.example/t/tmpl-project-2"}""", as_ = "lena@hack4impact.org")
 			.andExpect {
 				status { isOk() }
-				jsonPath("$.templates[?(@.active == true)].documensoTemplateId") { value("tmpl-project-2") } // pasted as a link
+				jsonPath("$.templates[?(@.active == true)].documensoTemplateId") { value("tmpl-project-2") }
 				jsonPath("$.templates[?(@.active == true)].version") { value(2) }
 				jsonPath("$.sending") { value(true) }
 			}

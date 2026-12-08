@@ -91,7 +91,7 @@ class GoogleWriteAdapterTests {
 
 		server.resetAll(); slept.clear()
 		server.stubFor(post(urlEqualTo("$dir/groups/$encoded/members")).willReturn(json(404, """{"error":{"code":404,"message":"Resource Not Found: groupKey"}}""")))
-		assertFailsWith<Unavailable> { adapter.grant(group, AccountRef("101", email = "ada@hack4impact.org"), Access.WRITE) } // the sync retries it later
+		assertFailsWith<Unavailable> { adapter.grant(group, AccountRef("101", email = "ada@hack4impact.org"), Access.WRITE) }
 		assertEquals(2, slept.size)
 	}
 

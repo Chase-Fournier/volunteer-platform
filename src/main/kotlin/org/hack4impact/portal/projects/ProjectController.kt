@@ -23,11 +23,6 @@ import org.springframework.web.server.ResponseStatusException
 import java.time.OffsetDateTime
 import java.util.UUID
 
-/**
- * Projects (stage 2, from the full portal's build plan step 8, without drafts). Every change answers with the updated
- * project. A change requests a sync in the same transaction (decision 142), so the tools follow once it commits, and
- * everyone whose projects or access it changed is emailed a summary (decision 131).
- */
 @RestController
 @RequestMapping("/api")
 class ProjectController(
@@ -39,15 +34,12 @@ class ProjectController(
 	private val projectActivity: ProjectActivity,
 	private val transactions: TransactionTemplate,
 ) {
-	/** Role names, and which are leads. Any signed-in person. */
 	@GetMapping("/project-roles")
 	fun roles(): List<ProjectRoleOption> = queries.roles()
 
-	/** The chapter's school's semesters, for a project. Leads, co-leads and national. */
 	@GetMapping("/chapters/{code}/terms")
 	fun terms(@AuthenticationPrincipal user: OidcUser, @PathVariable code: String): List<TermOption> = queries.terms(access.manage(user, code).second.id)
 
-	/** The chapter's resources, to attach one to another project. Leads, co-leads and national. */
 	@GetMapping("/chapters/{code}/resources")
 	fun resources(@AuthenticationPrincipal user: OidcUser, @PathVariable code: String): List<ChapterResourceOption> =
 		queries.chapterResources(access.manage(user, code).second.id)
@@ -63,21 +55,18 @@ class ProjectController(
 		return queries.detail(chapter.id, project(chapter.id, project.slug!!), true)
 	}
 
-	/** The chapter's roles see every project; a project lead without one sees the projects they lead. */
 	@GetMapping("/chapters/{code}/projects/{slug}")
 	fun get(@AuthenticationPrincipal user: OidcUser, @PathVariable code: String, @PathVariable slug: String): ProjectDetail {
 		val (viewer, chapterId, project) = readable(user, code, slug)
 		return queries.detail(chapterId, project, viewer.canManage(chapterId), viewer.canManageTeam(chapterId, project.id!!))
 	}
 
-	/** Older activity, newest first: [before] is the oldest item already shown. */
 	@GetMapping("/chapters/{code}/projects/{slug}/activity")
 	fun activity(
 		@AuthenticationPrincipal user: OidcUser, @PathVariable code: String, @PathVariable slug: String,
 		@RequestParam(required = false) before: OffsetDateTime?, @RequestParam(defaultValue = "20") limit: Int,
 	): ActivityPage = projectActivity.page(readable(user, code, slug).third.id!!, before, limit)
 
-	/** Who could join the team: for the chapter's leads and the project's leads (who can't see the chapter's member list). */
 	@GetMapping("/chapters/{code}/projects/{slug}/candidates")
 	fun candidates(@AuthenticationPrincipal user: OidcUser, @PathVariable code: String, @PathVariable slug: String): List<TeamCandidate> {
 		val (viewer, chapter) = access.lookup(user, code)
@@ -90,7 +79,6 @@ class ProjectController(
 	fun update(@AuthenticationPrincipal user: OidcUser, @PathVariable code: String, @PathVariable slug: String, @RequestBody input: ProjectInput) =
 		change(user, code, slug) { chapter, project, viewer -> service.update(chapter, project, input, viewer) }
 
-	/** Start (`active`, needs a partner), pause or close. */
 	@PostMapping("/chapters/{code}/projects/{slug}/status")
 	fun status(@AuthenticationPrincipal user: OidcUser, @PathVariable code: String, @PathVariable slug: String, @RequestBody input: StatusChange) =
 		change(user, code, slug) { chapter, project, viewer -> service.setStatus(chapter, project, input.status, viewer) }
@@ -124,7 +112,6 @@ class ProjectController(
 	private fun project(chapterId: UUID, slug: String): ProjectRecord =
 		queries.bySlug(chapterId, slug) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "No project $slug")
 
-	/** For reading a project: a role in its chapter, or leading it. */
 	private fun readable(user: OidcUser, code: String, slug: String): Triple<Viewer, UUID, ProjectRecord> {
 		val (viewer, chapter) = access.lookup(user, code)
 		if (!viewer.canSee(chapter.id) && viewer.ledProjects.isEmpty()) throw AccessDeniedException("You have no role in this chapter")
@@ -133,7 +120,6 @@ class ProjectController(
 		return Triple(viewer, chapter.id, project)
 	}
 
-	/** A change to the team: the chapter's leads and national, and the project's own leads (decision 133). */
 	private fun team(user: OidcUser, code: String, slug: String, apply: (UUID, ProjectRecord, Viewer) -> Unit): ProjectDetail {
 		val (viewer, chapter) = access.lookup(user, code)
 		if (viewer.canManage(chapter.id)) return change(user, code, slug, apply)
@@ -149,10 +135,6 @@ class ProjectController(
 		return queries.detail(chapter.id, project(chapter.id, slug), true)
 	}
 
-	/**
-	 * The change, its summary emails (sent once it commits) and a sync request in one transaction (review H4, decision
-	 * 142). A closed project can't change.
-	 */
 	private fun applied(chapterId: UUID, project: ProjectRecord, viewer: Viewer, apply: (UUID, ProjectRecord, Viewer) -> Unit) = transactions.executeWithoutResult {
 		if (project.status == "closed") throw ResponseStatusException(HttpStatus.CONFLICT, "This project is closed")
 		val before = summaries.snapshot()

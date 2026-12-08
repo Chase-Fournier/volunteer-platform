@@ -24,7 +24,6 @@ import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** A project's activity feed: edits merged, what the sync did, and paging back (agreements come with stage 2's package 6). */
 @Import(TestcontainersConfiguration::class)
 @SpringBootTest
 class ProjectActivityTests(
@@ -47,7 +46,6 @@ class ProjectActivityTests(
 		val people = listOf("Ada", "Bo", "Cy", "Di", "Ed").map(::person)
 		people.take(2).forEach { projects.addMember(umd, record(), MemberInput(it, developer), lead) }
 
-		// One sync run that added Ada to the channel and invited her to the team; a later, bigger one.
 		val slack = dsl.select(RESOURCE.ID).from(RESOURCE).join(PROJECT_RESOURCE).on(PROJECT_RESOURCE.RESOURCE_ID.eq(RESOURCE.ID))
 			.where(PROJECT_RESOURCE.PROJECT_ID.eq(project.id), RESOURCE.TOOL.eq("slack")).fetchSingle().value1()
 		val github = dsl.select(RESOURCE.ID).from(RESOURCE).join(PROJECT_RESOURCE).on(PROJECT_RESOURCE.RESOURCE_ID.eq(RESOURCE.ID))
@@ -68,11 +66,10 @@ class ProjectActivityTests(
 			listOf("Updated access for 5 people", "Ada Test added to #umd-rise-dc and invited to umd-rise-dc", "Added Ada Test and Bo Test"),
 			feed.take(3).map { it.text },
 		)
-		assertEquals(5, feed[0].details.size) // the big run, one line per person
+		assertEquals(5, feed[0].details.size)
 		assertEquals("Lena Test", feed[2].actor)
 		assertTrue(feed.last().text.startsWith("Created RISE DC"))
 
-		// Paging: two at a time, then what's older than the last one shown.
 		val first = activity.page(project.id!!, null, 2)
 		assertTrue(first.more)
 		val next = activity.page(project.id!!, first.items.last().at, 10)

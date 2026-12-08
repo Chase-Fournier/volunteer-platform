@@ -8,7 +8,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
-/** A made-up Bitwarden account, encrypted the way a Bitwarden client would, for the crypto and adapter tests. */
 object TestAccount {
 	const val PASSWORD = "correct horse battery staple"
 	const val EMAIL = "Service-Admin@Example.org"
@@ -26,7 +25,7 @@ class VaultwardenCryptoTests {
 	@Test
 	fun `the organization key unlocks from the master password, user key and private key`() {
 		val key = VaultwardenCrypto.organizationKey(
-			TestAccount.PASSWORD, "service-admin@example.org", TestAccount.ITERATIONS, // the email salt is lowercased
+			TestAccount.PASSWORD, "service-admin@example.org", TestAccount.ITERATIONS,
 			TestAccount.protectedUserKey, TestAccount.protectedPrivateKey, TestAccount.protectedOrgKey,
 		)
 		assertContentEquals(TestAccount.orgKey.bytes, key.bytes)
@@ -50,7 +49,6 @@ class VaultwardenCryptoTests {
 
 	@Test
 	fun `the stretched key is HKDF-Expand of the master key with enc and mac`() {
-		// HKDF-Expand with one block: HMAC-SHA256(prk, info || 0x01). Independent computation for a fixed key.
 		val master = ByteArray(32) { it.toByte() }
 		val mac = javax.crypto.Mac.getInstance("HmacSHA256").apply { init(javax.crypto.spec.SecretKeySpec(master, "HmacSHA256")) }
 		val expected = mac.doFinal("enc".toByteArray() + 1) + mac.doFinal("mac".toByteArray() + 1)

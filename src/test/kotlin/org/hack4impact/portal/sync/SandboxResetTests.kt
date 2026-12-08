@@ -17,7 +17,6 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
-/** The sandbox reset empties only a sandbox's database (package 9 review R3), and puts back the national template. */
 @Import(TestcontainersConfiguration::class)
 @SpringBootTest(properties = ["portal.sync.on-request=false"])
 class SandboxResetTests(@Autowired private val dsl: DSLContext, @Autowired private val dataSource: DataSource, @Autowired private val tools: ToolRegistry) {

@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Deploys a CI-built image to staging on this computer, then smoke-tests it.
-# Usage: deploy/staging/up.sh [tag]   (default: main; any git SHA that CI built also works)
 set -euo pipefail
 cd "$(dirname "$0")"
 

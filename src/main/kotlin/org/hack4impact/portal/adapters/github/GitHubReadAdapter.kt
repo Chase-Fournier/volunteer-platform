@@ -11,10 +11,6 @@ import org.hack4impact.portal.resolver.Access
 import org.hack4impact.portal.resolver.Tool
 import tools.jackson.databind.JsonNode
 
-/**
- * Reads one GitHub organization: members (numeric IDs) and pending invitations, teams, and team members
- * (maintainers count as ADMIN). Authenticates as a GitHub App installation (wiki: GitHub).
- */
 class GitHubReadAdapter(
 	private val baseUrl: String,
 	private val org: String,
@@ -37,7 +33,6 @@ class GitHubReadAdapter(
 			.map { val id = it.text("id")!!; ResourceMember(id, if (id in maintainers) Access.ADMIN else Access.WRITE, it.text("login")) }
 	}
 
-	/** Follows GitHub's Link header until there's no next page. */
 	private fun pages(path: String): List<JsonNode> {
 		val items = mutableListOf<JsonNode>()
 		var url: String? = baseUrl + path + (if ('?' in path) "&" else "?") + "per_page=$pageSize"

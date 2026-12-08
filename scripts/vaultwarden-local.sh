@@ -1,12 +1,4 @@
 #!/usr/bin/env bash
-# Starts a throwaway Vaultwarden on 127.0.0.1:8090 (container h4i-vaultwarden-local, data lost when it's removed),
-# sets up a service admin, a member and an organization, and writes the portal's Vaultwarden settings to an env file:
-#
-#   scripts/vaultwarden-local.sh vaultwarden.env
-#   ./gradlew bootRun -PenvFile=vaultwarden.env --args='--spring.profiles.active=adapter-check'
-#
-# Add PORTAL_ADAPTERS_VAULTWARDEN_WRITE=true to the file to try writes. Remove it with
-# `docker rm -f h4i-vaultwarden-local`. Needs Docker and Java 25. Never point it at a real Vaultwarden.
 set -euo pipefail
 out=${1:?usage: scripts/vaultwarden-local.sh <env file>}
 here=$(cd "$(dirname "$0")" && pwd)

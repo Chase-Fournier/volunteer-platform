@@ -5,7 +5,6 @@ import org.hack4impact.portal.resolver.Tool
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
 
-/** Two fake tools whose actual state each test sets (reads and writes). */
 @TestConfiguration(proxyBeanMethods = false)
 class FakeTools {
 	@Bean

@@ -20,14 +20,12 @@ repositories {
 	mavenCentral()
 }
 
-// Spring Modulith (event outbox, wiki decision 33) isn't managed by Spring Boot's BOM.
 dependencyManagement {
 	imports {
 		mavenBom("org.springframework.modulith:spring-modulith-bom:2.1.1")
 	}
 }
 
-// Generates jOOQ classes from the Flyway migrations: starts Postgres in Testcontainers, migrates, reads the schema.
 val codegen = sourceSets.create("codegen")
 
 dependencies {
@@ -43,7 +41,6 @@ dependencies {
 	implementation("org.jetbrains.kotlin:kotlin-reflect")
 	implementation("tools.jackson.module:jackson-module-kotlin")
 	implementation("com.google.auth:google-auth-library-oauth2-http:1.54.0")
-	// The OpenAPI spec (/v3/api-docs) and Scalar's reference page for it (/scalar).
 	implementation("org.springdoc:springdoc-openapi-starter-webmvc-scalar:3.1.1")
 	implementation("org.springframework.modulith:spring-modulith-starter-jdbc")
 	developmentOnly("org.springframework.boot:spring-boot-docker-compose")
@@ -101,11 +98,9 @@ tasks.named("compileKotlin") {
 
 tasks.withType<Test> {
 	useJUnitPlatform()
-	// -PupdateApiSpec rewrites openapi.json from the live API (see OpenApiSpecTests).
 	systemProperty("updateApiSpec", providers.gradleProperty("updateApiSpec").isPresent.toString())
 }
 
-// Only the executable Spring Boot jar is needed; the Dockerfile packages it.
 tasks.named<Jar>("jar") {
 	enabled = false
 }
@@ -125,7 +120,6 @@ tasks.named<JacocoReport>("jacocoTestReport") {
 	}
 }
 
-// The resolver decides who gets access to what, so every branch must be tested (stage 2 package 2, from the full portal).
 val coverageCheck = tasks.named<JacocoCoverageVerification>("jacocoTestCoverageVerification") {
 	violationRules {
 		rule {
@@ -143,8 +137,6 @@ tasks.named("check") {
 	dependsOn(coverageCheck)
 }
 
-// `./gradlew bootRun -PenvFile=<file>` loads NAME="value" lines, the format deploy/fetch-secrets.sh writes
-// (JSON-quoted, so multi-line keys survive), into the app's environment.
 tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
 	providers.gradleProperty("envFile").orNull?.let { path ->
 		file(path).readLines().filter { '=' in it && !it.trimStart().startsWith("#") }.forEach { line ->

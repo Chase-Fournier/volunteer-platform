@@ -30,28 +30,17 @@ import java.time.OffsetDateTime
 import java.util.HexFormat
 import java.util.UUID
 
-/** Reminder and escalation timing (PRD: unsigned agreements get reminders; the project lead is told after a set period). */
 @ConfigurationProperties("portal.agreements")
 data class AgreementProperties(
 	val remindAfter: Duration = Duration.ofDays(3),
 	val remindEvery: Duration = Duration.ofDays(3),
 	val maxReminders: Int = 3,
 	val notifyLeadAfter: Duration = Duration.ofDays(7),
-	/** How many agreements one pass sends or checks, so a backlog can't flood Documenso. */
 	val batch: Int = 100,
 )
 
-/** An applicant's view of a registration agreement: [signUrl] while it waits for their signature. */
 data class ApplicantAgreement(val kind: String, val name: String, val status: String, val signUrl: String?)
 
-/**
- * Agreements through Documenso. The volunteer agreement and code of conduct are signed during registration (stage 1,
- * Q52); the project agreement goes out when someone joins a live project (stage 2, from the full portal's step 11). A
- * signature marks the project member signed and asks for a sync, which releases the GitHub team and vault collection.
- *
- * Documenso's status is the truth: webhooks and the regular pass both just re-read the envelope ([refresh]). The send
- * gate is stage 1's for every kind: Documenso connected and its write switch on (no tool setting, unlike the full portal).
- */
 @Component
 class AgreementService(
 	private val dsl: DSLContext,
@@ -73,23 +62,15 @@ class AgreementService(
 
 	private fun client(): DocumensoClient? = documenso.ifAvailable
 
-	/** Whether agreements may be sent: Documenso connected with its write switch on (stage 1's gate, for every kind). */
 	fun canSend(): Boolean = client() != null && adapters.documenso.write
 
-	/** Project agreements go out: a project template is active and Documenso can send (package 6 review R1). */
 	fun projectAgreementsReady(): Boolean = canSend() && activeTemplate("project") != null
 
-	/**
-	 * Whether [person] has something to sign for [project]: agreements go out, or theirs was already sent (it stays
-	 * signable while sending is switched off). False only when nothing was sent and nothing can be (package 8 review R3).
-	 */
 	fun agreementExpected(person: UUID, project: UUID): Boolean = projectAgreementsReady() ||
 		dsl.fetchExists(AGREEMENT, AGREEMENT.PERSON_ID.eq(person), AGREEMENT.PROJECT_ID.eq(project), AGREEMENT.STATUS.`in`("sent", "signed"))
 
-	/** Documenso is connected, so open agreements can be read and signed. */
 	fun canRead(): Boolean = client() != null
 
-	/** The signer's link for a sent agreement, or null when Documenso can't give one now. */
 	fun signingUrl(agreement: AgreementRecord): String? {
 		val client = client() ?: return null
 		if (agreement.status != "sent" || agreement.documensoDocumentId == null) return null
@@ -99,14 +80,7 @@ class AgreementService(
 	fun activeTemplate(kind: String): AgreementTemplateRecord? =
 		dsl.selectFrom(AGREEMENT_TEMPLATE).where(AGREEMENT_TEMPLATE.KIND.eq(kind), AGREEMENT_TEMPLATE.ACTIVE.isTrue).fetchOne()
 
-	// ---- Project agreements ---------------------------------------------------------------------------------------
-
-	/**
-	 * Sends the project agreement to members of live projects who haven't signed one ([projectId]: just that
-	 * project). Someone who signed this project's agreement before (they left and came back) counts as signed again.
-	 */
 	fun sendProjectAgreements(projectId: UUID? = null): Int =
-		// One sender at a time: the listener and the regular pass could otherwise send one agreement twice (review M12).
 		locks.exclusive(org.hack4impact.portal.sync.RunLocks.AGREEMENTS) { sendProjectAgreementsNow(projectId) }
 
 	private fun sendProjectAgreementsNow(projectId: UUID?): Int {
@@ -121,8 +95,6 @@ class AgreementService(
 		var sent = 0
 		for (w in waiting) {
 			val (project, person, projectName) = Triple(w.value1()!!, w.value2()!!, w.value3()!!)
-			// Declined since they joined: not sent again (the leads were told). Removing and re-adding them starts over
-			// (second review M1).
 			if (dsl.fetchExists(AGREEMENT, AGREEMENT.PERSON_ID.eq(person), AGREEMENT.PROJECT_ID.eq(project), AGREEMENT.STATUS.eq("declined"), AGREEMENT.UPDATED_AT.ge(w.value4()))) continue
 			val existing = dsl.selectFrom(AGREEMENT)
 				.where(AGREEMENT.PERSON_ID.eq(person), AGREEMENT.PROJECT_ID.eq(project), AGREEMENT.STATUS.`in`("draft", "sent", "signed")).fetchOne()
@@ -131,7 +103,6 @@ class AgreementService(
 				existing?.status == "sent" -> Unit
 				canSend() -> {
 					val agreement = existing ?: draft(template, person = person, project = project)
-					// Back to the frontend's page for this agreement after signing (wiki: staged-rollout-stage-2).
 					if (sendOne(agreement, "${template.name}: $projectName", emailLink = true, redirectUrl = "${frontendUrl.trimEnd('/')}/agreements/${agreement.id}")) sent++
 				}
 			}
@@ -143,7 +114,6 @@ class AgreementService(
 		dsl.insertInto(AGREEMENT).set(AGREEMENT.TEMPLATE_ID, template.id).set(AGREEMENT.PERSON_ID, person).set(AGREEMENT.PROJECT_ID, project)
 			.set(AGREEMENT.REGISTRATION_ID, registration).returning().fetchSingle()
 
-	/** Sends a draft agreement through Documenso. A failure stays on the draft (in [AgreementRecord.error]) and is retried next pass. */
 	private fun sendOne(agreement: AgreementRecord, title: String, emailLink: Boolean, redirectUrl: String?): Boolean {
 		val client = client() ?: return false
 		val template = dsl.selectFrom(AGREEMENT_TEMPLATE).where(AGREEMENT_TEMPLATE.ID.eq(agreement.templateId)).fetchSingle()
@@ -164,7 +134,6 @@ class AgreementService(
 		return false
 	}
 
-	/** Who signs: the person's H4I address (else school, else personal), or the applicant's school address. */
 	private fun signer(agreement: AgreementRecord): Pair<String, String>? {
 		agreement.personId?.let { id ->
 			val p = dsl.selectFrom(PERSON).where(PERSON.ID.eq(id)).fetchSingle()
@@ -176,20 +145,15 @@ class AgreementService(
 		return email to listOfNotNull(r.preferredName?.takeIf { it.isNotBlank() } ?: r.firstName, r.lastName).joinToString(" ").ifBlank { email }
 	}
 
-	// ---- Reading Documenso ----------------------------------------------------------------------------------------
-
-	/** Re-reads the envelope behind a webhook. Unknown envelopes (not the portal's) are ignored. */
 	fun refreshEnvelope(envelopeId: String): Boolean {
 		val agreement = dsl.selectFrom(AGREEMENT).where(AGREEMENT.DOCUMENSO_DOCUMENT_ID.eq(envelopeId)).fetchOne() ?: return false
 		refresh(agreement)
 		return true
 	}
 
-	/** Brings one sent agreement up to date with Documenso: signed, declined or cancelled there. */
 	fun refresh(agreement: AgreementRecord, interactive: Boolean = false) {
 		val client = client() ?: return
 		if (agreement.status != "sent" || agreement.documensoDocumentId == null) return
-		// Checked now, whatever the answer: the pass takes the longest-unchecked first, so every one comes round (review M6).
 		dsl.update(AGREEMENT).set(AGREEMENT.CHECKED_AT, OffsetDateTime.now()).where(AGREEMENT.ID.eq(agreement.id)).execute()
 		val envelope = try {
 			client.envelope(agreement.documensoDocumentId!!, interactive)
@@ -214,7 +178,6 @@ class AgreementService(
 		log.info("Agreement {} signed", agreement.id)
 	}
 
-	/** Keeps the signed PDFs (decision 119). A failure leaves pdf_location empty for the next pass to retry. */
 	private fun archive(agreementId: UUID, envelope: DocumensoClient.Envelope, client: DocumensoClient) {
 		try {
 			envelope.items.forEachIndexed { i, item ->
@@ -229,13 +192,12 @@ class AgreementService(
 		}
 	}
 
-	/** A project agreement signed: the member's gated resources can follow. */
 	private fun markMemberSigned(agreement: AgreementRecord) {
 		val project = agreement.projectId ?: return
 		val updated = dsl.update(PROJECT_MEMBER).set(PROJECT_MEMBER.AGREEMENT_STATUS, "signed")
 			.where(PROJECT_MEMBER.PROJECT_ID.eq(project), PROJECT_MEMBER.PERSON_ID.eq(agreement.personId), PROJECT_MEMBER.REMOVED_AT.isNull, PROJECT_MEMBER.AGREEMENT_STATUS.eq("pending"))
 			.execute()
-		if (updated > 0) syncs.request("agreement", tools.sensitive) // what an agreement holds back: repositories and vaults
+		if (updated > 0) syncs.request("agreement", tools.sensitive)
 	}
 
 	private fun declined(agreement: AgreementRecord, reason: String?) {
@@ -246,9 +208,6 @@ class AgreementService(
 		leads(project).forEach { (lead, email) -> mailer.send(Emails.agreementDeclined(lead, person, projectName, reason), email, person = agreement.personId) }
 	}
 
-	// ---- The regular pass -----------------------------------------------------------------------------------------
-
-	/** Everything that keeps agreements moving; run every few minutes ([AgreementSchedule]) and by the sandbox suite. */
 	fun pass(now: OffsetDateTime = OffsetDateTime.now()): PassReport {
 		if (client() == null) return PassReport()
 		val sent = sendProjectAgreements()
@@ -263,7 +222,6 @@ class AgreementService(
 
 	data class PassReport(val sent: Int = 0, val checked: Int = 0, val reminded: Int = 0, val leadsNotified: Int = 0, val voided: Int = 0, val archived: Int = 0)
 
-	/** Unsigned project agreements of people who left the project, or whose project closed: cancelled in Documenso. */
 	private fun voidLeft(): Int {
 		val stale = dsl.select(AGREEMENT.asterisk()).from(AGREEMENT).join(PROJECT).on(PROJECT.ID.eq(AGREEMENT.PROJECT_ID))
 			.where(
@@ -274,8 +232,6 @@ class AgreementService(
 					),
 				),
 			).fetchInto(AGREEMENT)
-		// Registration agreements of applications declined, or left unfinished for a month: they'd hold their place in
-		// the pass's batch for ever (review M6).
 		val abandoned = dsl.select(AGREEMENT.asterisk()).from(AGREEMENT).join(REGISTRATION).on(REGISTRATION.ID.eq(AGREEMENT.REGISTRATION_ID))
 			.where(
 				AGREEMENT.STATUS.`in`("draft", "sent"), AGREEMENT.PERSON_ID.isNull,
@@ -293,7 +249,6 @@ class AgreementService(
 		return voided
 	}
 
-	/** Documenso emails the link again after [AgreementProperties.remindAfter], then every remindEvery, up to maxReminders. */
 	private fun remind(now: OffsetDateTime): Int {
 		if (!canSend()) return 0
 		val due = dsl.selectFrom(AGREEMENT)
@@ -317,7 +272,6 @@ class AgreementService(
 		return reminded
 	}
 
-	/** PRD: the project lead is notified when an agreement stays unsigned (once per agreement). */
 	private fun notifyLeads(now: OffsetDateTime): Int {
 		val overdue = dsl.selectFrom(AGREEMENT)
 			.where(AGREEMENT.STATUS.eq("sent"), AGREEMENT.PROJECT_ID.isNotNull, AGREEMENT.LEAD_NOTIFIED_AT.isNull, AGREEMENT.SENT_AT.le(now.minus(properties.notifyLeadAfter)))
@@ -331,7 +285,6 @@ class AgreementService(
 		return overdue.size
 	}
 
-	/** Signed agreements whose PDFs couldn't be fetched at the time. */
 	private fun archiveMissing(): Int {
 		val client = client() ?: return 0
 		val missing = dsl.selectFrom(AGREEMENT).where(AGREEMENT.STATUS.eq("signed"), AGREEMENT.PDF_LOCATION.isNull, AGREEMENT.DOCUMENSO_DOCUMENT_ID.isNotNull)
@@ -340,7 +293,6 @@ class AgreementService(
 		return missing.size
 	}
 
-	/** The project's leads (a lead project role), else the chapter's leads and co-leads: (first name, address). */
 	private fun leads(project: UUID): List<Pair<String, String>> {
 		val projectLeads = dsl.select(PERSON.FIRST_NAME, PERSON.PREFERRED_NAME, PERSON.ORG_EMAIL).from(PROJECT_MEMBER)
 			.join(PROJECT_ROLE).on(PROJECT_ROLE.ID.eq(PROJECT_MEMBER.PROJECT_ROLE_ID)).join(PERSON).on(PERSON.ID.eq(PROJECT_MEMBER.PERSON_ID))
@@ -360,14 +312,10 @@ class AgreementService(
 		return "${p.preferredName?.takeIf { it.isNotBlank() } ?: p.firstName} ${p.lastName}" to projectName
 	}
 
-	// ---- Registration agreements ----------------------------------------------------------------------------------
-
 	private fun registrationTemplates(): List<AgreementTemplateRecord> = REGISTRATION_KINDS.mapNotNull { activeTemplate(it) }
 
-	/** Whether applicants must sign before sending: only when Documenso can send and national set the templates up. */
 	fun registrationRequired(): Boolean = canSend() && registrationTemplates().isNotEmpty()
 
-	/** The applicant's agreements, re-read from Documenso when they come back from signing. */
 	fun applicantAgreements(registration: UUID): List<ApplicantAgreement> {
 		if (!registrationRequired()) return emptyList()
 		return registrationTemplates().map { t ->
@@ -381,7 +329,6 @@ class AgreementService(
 		}
 	}
 
-	/** Starts (or resumes) signing [kind]: the Documenso page to send the applicant to. */
 	fun startRegistrationAgreement(registration: UUID, kind: String): String {
 		val template = registrationTemplates().firstOrNull { it.kind == kind } ?: throw IllegalArgumentException("No $kind agreement to sign")
 		val existing = registrationAgreement(registration, template)
@@ -394,13 +341,11 @@ class AgreementService(
 		return client()!!.envelope(sent.documensoDocumentId!!, interactive = true).signers.firstOrNull()?.signingUrl ?: throw IllegalStateException("The agreement has no signer")
 	}
 
-	/** What's still unsigned, in words, for the applicant's checklist. */
 	fun missingFor(registration: UUID): List<String> {
 		if (!registrationRequired()) return emptyList()
 		return registrationTemplates().filter { registrationAgreement(registration, it)?.status != "signed" }.map { "the ${it.name}" }
 	}
 
-	/** On approval or claim: the registration's agreements become the person's. */
 	fun attach(registration: UUID, person: UUID) {
 		dsl.update(AGREEMENT).set(AGREEMENT.PERSON_ID, person).where(AGREEMENT.REGISTRATION_ID.eq(registration)).execute()
 	}
@@ -409,7 +354,6 @@ class AgreementService(
 		dsl.selectFrom(AGREEMENT).where(AGREEMENT.REGISTRATION_ID.eq(registration), AGREEMENT.TEMPLATE_ID.eq(template.id), AGREEMENT.STATUS.`in`("draft", "sent", "signed"))
 			.fetchOne()
 
-	/** The chapter an agreement belongs to (through its project or registration), for who may see its PDF. */
 	fun chapterOf(agreement: AgreementRecord): UUID? =
 		agreement.projectId?.let { dsl.select(PROJECT.CHAPTER_ID).from(PROJECT).where(PROJECT.ID.eq(it)).fetchOne()?.value1() }
 			?: agreement.registrationId?.let { dsl.select(REGISTRATION.CHAPTER_ID).from(REGISTRATION).where(REGISTRATION.ID.eq(it)).fetchOne()?.value1() }

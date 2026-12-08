@@ -19,36 +19,19 @@ import java.time.Duration
 import java.time.OffsetDateTime
 import java.util.UUID
 
-/**
- * What the portal writes for one person (wiki: staged-rollout, "who owns which data"). [fields] are the values it owns,
- * keyed `table.column` (`volunteers.email`, `academic_profiles.major`, `accounts.github`, …); the same keys are kept
- * as what was written, for the pull to compare.
- */
 data class MemberDbPlan(
 	val person: UUID,
 	val volunteerId: UUID,
-	/** A new volunteer (someone who joined through the portal), else an update to theirs. */
 	val newVolunteer: Boolean,
-	/** Their school profile to update, or null to add one. */
 	val profileId: UUID?,
 	val fields: Map<String, String?>,
-	/** Why something won't be written (no major yet, no seeded graduation term): written without it, and shown. */
 	val notes: List<String>,
 )
 
-/** Binds [values] in order, nulls included (JdbcClient's own varargs don't take nulls from Kotlin). */
 internal fun JdbcClient.StatementSpec.args(vararg values: Any?): JdbcClient.StatementSpec = params(values.toList())
 
-/** A write the member database refused for a reason a retry won't fix (an account linked to someone else). */
 class MemberDbConflict(message: String) : RuntimeException(message)
 
-/**
- * Writes people's records to the member database (wiki: staged-rollout, decision 162): their volunteer row, their
- * school profile, and their GitHub and Google accounts. Only the fields the portal owns; never deletes. Each write
- * is one member-database transaction. A worker takes the waiting ones every minute while national has the writes on
- * (not dry run, not paused) and the write switch is set; failures back off (1 minute to 2 hours) and wait for
- * national after five, or at once when the member database refuses the data.
- */
 @Component
 class MemberDbWriter(private val dsl: DSLContext, private val memberDb: MemberDb, private val properties: MemberDbProperties) {
 	private val log = LoggerFactory.getLogger(javaClass)
@@ -59,30 +42,26 @@ class MemberDbWriter(private val dsl: DSLContext, private val memberDb: MemberDb
 		private val BACKOFF = listOf(Duration.ofMinutes(1), Duration.ofMinutes(5), Duration.ofMinutes(30), Duration.ofHours(2))
 		fun backoff(attempts: Int): Duration = BACKOFF[(attempts - 1).coerceIn(0, BACKOFF.lastIndex)]
 
-		/** The member database couldn't be reached at all (down, network, pool timeout), as opposed to refusing a write. */
 		fun unreachable(e: Throwable): Boolean = generateSequence(e) { it.cause }.take(10).any {
 			it is java.sql.SQLTransientConnectionException || it is java.sql.SQLNonTransientConnectionException || it is java.net.ConnectException ||
 				it is java.net.SocketTimeoutException || it is org.springframework.jdbc.CannotGetJdbcConnectionException ||
 				it is org.springframework.transaction.CannotCreateTransactionException || it is org.springframework.dao.DataAccessResourceFailureException
 		}
 
-		/** The portal's status as the member database's status and type (decision 40, written back). Null: not written. */
 		fun statusAndType(status: String, kind: String): Pair<String, String?>? = when (status) {
 			"active", "removal_requested" -> "active" to if (kind == "community") "community" else "student"
 			"alumni" -> "inactive" to "alumni"
-			"removed" -> "suspended" to null // the type stays as it was
-			else -> null // applicants aren't volunteers until approved
+			"removed" -> "suspended" to null
+			else -> null
 		}
 	}
 
-	/** Whether writes go out now: the switch is set, and national has them on. */
 	fun live(): Boolean {
 		if (!memberDb.configured || !properties.write) return false
 		val state = dsl.selectFrom(MEMBER_DB_STATE).fetchOne() ?: return false
 		return state.dryRun == false && state.paused == false
 	}
 
-	/** What would be written for [person] now (also the dry run's preview). Reads the member database. */
 	fun plan(person: UUID): MemberDbPlan {
 		val p = dsl.selectFrom(PERSON).where(PERSON.ID.eq(person)).fetchOne() ?: throw MemberDbConflict("No such person")
 		val (status, type) = statusAndType(p.status!!, p.kind!!) ?: throw MemberDbConflict("${p.firstName} isn't a member yet (${p.status})")
@@ -91,7 +70,6 @@ class MemberDbWriter(private val dsl: DSLContext, private val memberDb: MemberDb
 		val existing = memberDb.jdbc.sql("SELECT deleted_at IS NOT NULL AS deleted FROM volunteers WHERE id = ?").param(volunteerId)
 			.query { rs, _ -> rs.getBoolean("deleted") }.optional().orElse(null)
 		if (existing == true) throw MemberDbConflict("The member database deleted ${p.firstName} ${p.lastName}'s record: national decides whether it comes back")
-		// Their first chapter that came from the member database (it holds one chapter per person).
 		val chapter = dsl.select(CHAPTER.SOURCE_ID).from(CHAPTER_MEMBERSHIP).join(CHAPTER).on(CHAPTER.ID.eq(CHAPTER_MEMBERSHIP.CHAPTER_ID))
 			.where(CHAPTER_MEMBERSHIP.PERSON_ID.eq(person), CHAPTER_MEMBERSHIP.LEFT_ON.isNull, CHAPTER.SOURCE_ID.isNotNull)
 			.orderBy(CHAPTER_MEMBERSHIP.CREATED_AT).limit(1).fetchOne()?.value1()
@@ -101,7 +79,6 @@ class MemberDbWriter(private val dsl: DSLContext, private val memberDb: MemberDb
 		val github = accounts.firstOrNull { it.value1() == "github" && it.value2()?.all(Char::isDigit) == true }?.value2()
 		val google = p.orgEmail ?: accounts.firstOrNull { it.value1() == "google" }?.value3()
 
-		// The profile the portal wrote last time, else their newest one.
 		val written = dsl.select(MEMBER_DB_WRITE.WRITTEN).from(MEMBER_DB_WRITE).where(MEMBER_DB_WRITE.PERSON_ID.eq(person)).fetchOne()?.value1()
 			?.let { json.readTree(it.data()).path("academic_profiles.id").takeIf { n -> n.isString }?.asString()?.let(UUID::fromString) }
 		val profileId = written?.takeIf { id -> memberDb.jdbc.sql("SELECT count(*) FROM academic_profiles WHERE id = ?").param(id).query(Long::class.java).single() > 0 }
@@ -136,7 +113,6 @@ class MemberDbWriter(private val dsl: DSLContext, private val memberDb: MemberDb
 		return MemberDbPlan(person, volunteerId, existing == null, profileId, fields, notes)
 	}
 
-	/** Writes [plan] in one member-database transaction; returns the fields as written (with the profile's ID). */
 	fun apply(plan: MemberDbPlan): Map<String, String?> = memberDb.inTransaction { db ->
 		val f = plan.fields
 		val v = { key: String -> f["volunteers.$key"] }
@@ -180,7 +156,6 @@ class MemberDbWriter(private val dsl: DSLContext, private val memberDb: MemberDb
 		f + ("academic_profiles.id" to profileId?.toString()) + ("volunteer_id" to plan.volunteerId.toString())
 	}
 
-	/** Their numeric GitHub ID: replaces a username the member database has for them (imported rows hold usernames). */
 	private fun linkGitHub(db: JdbcClient, volunteer: UUID, id: String) {
 		val owner = db.sql("SELECT volunteer_id FROM volunteer_accounts WHERE provider = 'github' AND external_id = ?").param(id)
 			.query(UUID::class.java).optional().orElse(null)
@@ -204,7 +179,6 @@ class MemberDbWriter(private val dsl: DSLContext, private val memberDb: MemberDb
 		db.sql("INSERT INTO volunteer_accounts (volunteer_id, provider, external_id) VALUES (?, ?, ?)").args(volunteer, provider, externalId).update()
 	}
 
-	/** Writes everyone waiting and due, when writes are on. Returns how many were written. */
 	@Scheduled(fixedDelayString = "PT1M", initialDelayString = "PT1M")
 	fun runDue(): Int {
 		if (!live()) return 0
@@ -214,7 +188,6 @@ class MemberDbWriter(private val dsl: DSLContext, private val memberDb: MemberDb
 		return due.count(::write)
 	}
 
-	/** Writes one person now; records the outcome. */
 	fun write(person: UUID): Boolean {
 		val requested = dsl.select(MEMBER_DB_WRITE.REQUESTED_AT, MEMBER_DB_WRITE.ATTEMPTS).from(MEMBER_DB_WRITE).where(MEMBER_DB_WRITE.PERSON_ID.eq(person)).fetchOne()
 			?: return false
@@ -223,20 +196,17 @@ class MemberDbWriter(private val dsl: DSLContext, private val memberDb: MemberDb
 			val written = apply(plan)
 			dsl.transaction { tx ->
 				val t = tx.dsl()
-				// Someone who joined through the portal is linked to the volunteer it just made.
 				t.update(PERSON).set(PERSON.SOURCE_ID, plan.volunteerId).where(PERSON.ID.eq(person), PERSON.SOURCE_ID.isNull).execute()
-				// Done, unless they were asked for again while this one ran (then the next round writes the newer data).
 				t.update(MEMBER_DB_WRITE).set(MEMBER_DB_WRITE.STATE, "done").set(MEMBER_DB_WRITE.ATTEMPTS, 0).setNull(MEMBER_DB_WRITE.NEXT_TRY_AT)
 					.setNull(MEMBER_DB_WRITE.LAST_ERROR).set(MEMBER_DB_WRITE.WRITTEN, JSONB.valueOf(json.writeValueAsString(written)))
 					.set(MEMBER_DB_WRITE.WRITTEN_AT, OffsetDateTime.now())
 					.where(MEMBER_DB_WRITE.PERSON_ID.eq(person), MEMBER_DB_WRITE.REQUESTED_AT.eq(requested.value1())).execute()
 				t.update(MEMBER_DB_WRITE).set(MEMBER_DB_WRITE.WRITTEN, JSONB.valueOf(json.writeValueAsString(written))).set(MEMBER_DB_WRITE.WRITTEN_AT, OffsetDateTime.now())
 					.where(MEMBER_DB_WRITE.PERSON_ID.eq(person)).execute()
-				t.deleteFrom(MEMBER_DB_DRIFT).where(MEMBER_DB_DRIFT.PERSON_ID.eq(person)).execute() // what's there is the portal's again
+				t.deleteFrom(MEMBER_DB_DRIFT).where(MEMBER_DB_DRIFT.PERSON_ID.eq(person)).execute()
 			}
 			true
 		} catch (e: Exception) {
-			// Unreachable isn't this write's failure: not counted, so an outage doesn't strand every write (review M5).
 			val down = unreachable(e)
 			val attempts = requested.value2()!! + if (down) 0 else 1
 			val giveUp = !down && (e is MemberDbConflict || attempts >= MAX_ATTEMPTS)

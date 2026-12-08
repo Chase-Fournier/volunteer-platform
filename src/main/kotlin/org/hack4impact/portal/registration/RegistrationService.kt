@@ -27,7 +27,6 @@ import java.time.Duration
 import java.time.OffsetDateTime
 import java.util.UUID
 
-/** Registration, claims and roster invites (build plan step 10; PRD user flows). */
 @Component
 class RegistrationService(
 	private val dsl: DSLContext,
@@ -43,12 +42,11 @@ class RegistrationService(
 
 	companion object {
 		val CODE_LIFETIME: Duration = Duration.ofMinutes(10)
-		val LINK_LIFETIME: Duration = Duration.ofDays(14) // claim links and roster invites (decision 39)
+		val LINK_LIFETIME: Duration = Duration.ofDays(14)
 		const val CODE_ATTEMPTS = 5
 		private val EMAIL = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")
 		val SEASONS = setOf("spring", "summer", "fall", "winter")
 
-		/** "Ada Lovelace"; a preferred name that already ends with the last name isn't repeated ("Chase Fournier", not "… Fournier Fournier"). */
 		fun displayName(preferred: String?, first: String?, last: String?): String {
 			val given = preferred?.trim()?.takeIf { it.isNotEmpty() } ?: first?.trim().orEmpty()
 			val family = last?.trim().orEmpty()
@@ -59,9 +57,6 @@ class RegistrationService(
 		private fun tooMany(): Nothing = throw ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Too many tries. Wait a little and try again.")
 	}
 
-	// ---- The public page ----------------------------------------------------------------------------------------
-
-	/** A chapter people can apply to: open (active, supported or pending). */
 	fun chapter(code: String): ApplyChapter =
 		applyChapter(CHAPTER.CODE.eq(code.lowercase()).and(CHAPTER.STATUS.`in`("active", "supported", "pending")))
 			?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "No chapter $code")
@@ -74,14 +69,9 @@ class RegistrationService(
 		return ApplyChapter(c.value2()!!, c.value3()!!, c.value4()?.filterNotNull().orEmpty(), asked(c.value1()!!), c.value5()!!, c.value6())
 	}
 
-	/**
-	 * The chapter's questions applicants answer. None when the chapter runs its own application process: it already
-	 * has its answers, and the questions are kept for if it switches back.
-	 */
 	private fun asked(chapterId: UUID): List<QuestionView> =
 		if (dsl.select(CHAPTER.APPLICATIONS_OPEN).from(CHAPTER).where(CHAPTER.ID.eq(chapterId)).fetchSingle().value1()!!) questions(chapterId) else emptyList()
 
-	/** New applications go through the chapter's own process when it has turned the portal's off (decision 116). */
 	private fun requireOpen(chapter: ApplyChapter) {
 		if (!chapter.applicationsOpen) {
 			throw ResponseStatusException(HttpStatus.FORBIDDEN, "${chapter.name} runs its own application process" + (chapter.applicationUrl?.let { ": apply at $it" } ?: "."))
@@ -92,9 +82,6 @@ class RegistrationService(
 		dsl.selectFrom(CHAPTER_QUESTION).where(CHAPTER_QUESTION.CHAPTER_ID.eq(chapterId)).orderBy(CHAPTER_QUESTION.POSITION)
 			.fetch { QuestionView(it.id!!, it.label!!, it.kind!!, it.options!!.filterNotNull(), it.required!!) }
 
-	// ---- New applicants: school email code ----------------------------------------------------------------------
-
-	/** Sends a 6-digit code to a school address. Answers the same whether or not it was sent, past the format check. */
 	fun sendCode(code: String, email: String, ip: String) {
 		val chapter = chapter(code)
 		requireOpen(chapter)
@@ -112,10 +99,6 @@ class RegistrationService(
 		mailer.send(Emails.code(chapter.name, value), address)
 	}
 
-	/**
-	 * Checks the newest code for this address; on success returns the registration to start a session for. A wrong
-	 * code is counted even though the request fails (no rollback), so the attempt limit holds.
-	 */
 	@Transactional(noRollbackFor = [ResponseStatusException::class])
 	fun verifyCode(code: String, email: String, value: String, ip: String): UUID {
 		if (!limiter.allow("verify-ip:$ip", 60, Duration.ofHours(1))) tooMany()
@@ -132,7 +115,6 @@ class RegistrationService(
 			bad("That code isn't right")
 		}
 		dsl.update(EMAIL_CODE).set(EMAIL_CODE.USED_AT, OffsetDateTime.now()).where(EMAIL_CODE.ID.eq(row.id)).execute()
-		// Pick up an unfinished application from the same address rather than starting over.
 		dsl.select(REGISTRATION.ID).from(REGISTRATION)
 			.where(REGISTRATION.CHAPTER_ID.eq(chapterId), DSL.lower(REGISTRATION.SCHOOL_EMAIL).eq(address), REGISTRATION.KIND.eq("new"), REGISTRATION.STATUS.`in`("started", "submitted"))
 			.orderBy(REGISTRATION.CREATED_AT.desc()).limit(1).fetchOne()?.value1()?.let { return it }
@@ -140,9 +122,6 @@ class RegistrationService(
 			.set(REGISTRATION.EMAIL_VERIFIED_AT, OffsetDateTime.now()).returningResult(REGISTRATION.ID).fetchSingle().value1()!!
 	}
 
-	// ---- Claim links and roster invites ---------------------------------------------------------------------------
-
-	/** Opens a claim link (single use): a claim registration pre-filled from the imported record. */
 	@Transactional
 	fun openClaim(token: String, ip: String): UUID {
 		if (!limiter.allow("link-ip:$ip", 60, Duration.ofHours(1))) tooMany()
@@ -163,7 +142,6 @@ class RegistrationService(
 			.returningResult(REGISTRATION.ID).fetchSingle().value1()!!
 	}
 
-	/** Opens a roster invite: pre-filled, the school address already proven (the link went there). Reusable until done. */
 	@Transactional
 	fun openRoster(token: String, ip: String): UUID {
 		if (!limiter.allow("link-ip:$ip", 60, Duration.ofHours(1))) tooMany()
@@ -179,16 +157,12 @@ class RegistrationService(
 			.returningResult(REGISTRATION.ID).fetchSingle().value1()!!
 	}
 
-	// ---- The applicant's own registration -------------------------------------------------------------------------
-
 	fun view(registration: UUID, githubConfigured: Boolean): ApplicantView {
 		val r = record(registration)
-		// Whatever the chapter's status: a member of an inactive chapter still claims their record (review H5).
 		val chapter = applyChapter(CHAPTER.ID.eq(r.chapterId)) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "This chapter is gone")
 		val account = r.personId?.takeIf { r.status in setOf("approved", "completed") }?.let { p ->
 			dsl.select(PERSON.ORG_EMAIL).from(PERSON).where(PERSON.ID.eq(p)).fetchSingle().value1()
 		}
-		// First, so a signature just made in Documenso already counts in what's missing.
 		val signing = if (r.status == "started") agreements.applicantAgreements(registration) else emptyList()
 		return ApplicantView(
 			r.kind!!, r.status!!, chapter, r.schoolEmail, r.emailVerifiedAt != null, r.githubLogin, githubConfigured,
@@ -204,7 +178,6 @@ class RegistrationService(
 		val d = input.details
 		d.personalEmail?.takeIf { it.isNotBlank() }?.let { if (!EMAIL.matches(it.trim())) bad("That personal email doesn't look right") }
 		d.graduationYear?.let { if (it !in 2000..2100) bad("Graduation year should look like 2028") }
-		// Any case or padding ("Fall", " fall "); saved lower case, as the member database's terms are (black-box tests F4).
 		val season = d.graduationSeason?.trim()?.lowercase()?.ifEmpty { null }
 		season?.let { if (it !in SEASONS) bad("Graduation season is spring, summer, fall or winter") }
 		if ((d.major?.length ?: 0) > 150 || (d.degreeType?.length ?: 0) > 150) bad("Major and degree type are at most 150 characters")
@@ -221,7 +194,6 @@ class RegistrationService(
 			.where(REGISTRATION.ID.eq(registration)).execute()
 	}
 
-	/** Records the GitHub account the applicant signed in with; for claims, flags a different account than on record. */
 	@Transactional
 	fun linkGitHub(registration: UUID, user: GitHubUser) {
 		val r = record(registration)
@@ -233,10 +205,6 @@ class RegistrationService(
 			.where(REGISTRATION.ID.eq(registration)).execute()
 	}
 
-	/**
-	 * Sends the application. New: matched and queued for the leads. Roster: approved at once when the match is clear,
-	 * else queued like a new one. Claim: completed (no approval needed, PRD).
-	 */
 	fun submit(registration: UUID) {
 		val r = record(registration)
 		if (r.status != "started") throw ResponseStatusException(HttpStatus.CONFLICT, "This application was already sent")
@@ -247,14 +215,10 @@ class RegistrationService(
 			return
 		}
 		val match = matcher.match(r)
-		// Only from "started": sent twice at once (a double click), the second finds it already sent, instead of
-		// putting an approved roster invite back to "submitted" and making the person a second time.
 		val sent = dsl.update(REGISTRATION).set(REGISTRATION.STATUS, "submitted").set(REGISTRATION.SUBMITTED_AT, OffsetDateTime.now())
 			.set(REGISTRATION.MATCH_STATUS, match.status).set(REGISTRATION.MATCHED_PERSON_IDS, match.people.keys.toTypedArray())
 			.where(REGISTRATION.ID.eq(registration), REGISTRATION.STATUS.eq("started")).execute()
 		if (sent == 0) throw ResponseStatusException(HttpStatus.CONFLICT, "This application was already sent")
-		// Approved at once only when the roster invitee matches nobody; any match waits for a lead, like an application
-		// (second review H3: evidence the applicant typed must never merge them into someone else's record).
 		if (r.kind == "roster" && match.status == "new") {
 			provisioning.provision(registration, null, null)
 		}
@@ -265,7 +229,6 @@ class RegistrationService(
 		if (r.githubId == null) add("your GitHub account")
 		if (r.status == "started") addAll(agreements.missingFor(r.id!!))
 		if (r.firstName.isNullOrBlank() || r.lastName.isNullOrBlank()) add("your name")
-		// The member database's school profile needs these (Q48), claims included.
 		if (r.major.isNullOrBlank()) add("your major")
 		if (r.degreeType.isNullOrBlank()) add("your degree")
 		if (r.graduationYear == null || r.graduationSeason == null) add("when you graduate")
@@ -280,7 +243,6 @@ class RegistrationService(
 	private fun answers(r: RegistrationRecord): Map<String, String> =
 		json.readTree(r.answers?.data() ?: "{}").properties().associate { it.key to it.value.asString() }
 
-	/** Starts signing one registration agreement (Q52: through Documenso). */
 	fun startAgreement(registration: UUID, kind: String): AgreementStart {
 		val r = record(registration)
 		if (r.status != "started") throw ResponseStatusException(HttpStatus.CONFLICT, "This application was already sent")
@@ -293,8 +255,6 @@ class RegistrationService(
 			throw ResponseStatusException(HttpStatus.CONFLICT, e.message)
 		}
 	}
-
-	// ---- Leads --------------------------------------------------------------------------------------------------------
 
 	fun registrations(chapterId: UUID): List<RegistrationSummary> {
 		val labels = questions(chapterId).associate { it.id.toString() to it.label }
@@ -328,8 +288,6 @@ class RegistrationService(
 		if (r.chapterId != chapterId) throw ResponseStatusException(HttpStatus.NOT_FOUND, "Not this chapter's")
 		if (r.status != "submitted") throw ResponseStatusException(HttpStatus.CONFLICT, "This application is ${r.status}")
 		input.personId?.let { if (it !in r.matchedPersonIds!!.filterNotNull()) bad("Approve as a new person or as one of the matches") }
-		// Someone they match already has an H4I account, and this approval isn't into that record: it would give the same
-		// person a second address (seen testing on 2026-10-13). Only on purpose.
 		if (!input.secondAccount) {
 			val target = input.personId?.let { dsl.select(PERSON.ORG_EMAIL).from(PERSON).where(PERSON.ID.eq(it)).fetchOne()?.value1() }
 			val holder = dsl.select(PERSON.FIRST_NAME, PERSON.LAST_NAME, PERSON.ORG_EMAIL).from(PERSON)
@@ -348,7 +306,6 @@ class RegistrationService(
 		if (r.chapterId != chapterId) throw ResponseStatusException(HttpStatus.NOT_FOUND, "Not this chapter's")
 		if (r.status != "submitted") throw ResponseStatusException(HttpStatus.CONFLICT, "This application is ${r.status}")
 		if (reason.isBlank()) bad("Say why: the applicant gets the reason by email (PRD)")
-		// Only while it still waits: an approval at the same moment holds the row, and once it's through this changes nothing.
 		val declined = dsl.update(REGISTRATION).set(REGISTRATION.STATUS, "declined").set(REGISTRATION.DECLINE_REASON, reason.trim())
 			.set(REGISTRATION.DECIDED_BY, decidedBy).set(REGISTRATION.DECIDED_AT, OffsetDateTime.now())
 			.where(REGISTRATION.ID.eq(registration), REGISTRATION.STATUS.eq("submitted")).execute()
@@ -358,8 +315,6 @@ class RegistrationService(
 		listOfNotNull(r.personalEmail, r.schoolEmail).distinct().forEach { mailer.send(Emails.declined(r.firstName ?: "there", chapter, reason.trim()), it, registration) }
 		audit(decidedBy, "registration.decline", "registration", registration, chapterId)
 	}
-
-	// ---- Chapter settings: questions and where accounts go ------------------------------------------------------------
 
 	fun settings(chapterId: UUID, canEditQuestions: Boolean, national: Boolean): RegistrationSettings {
 		val c = dsl.selectFrom(CHAPTER).where(CHAPTER.ID.eq(chapterId)).fetchSingle()
@@ -377,7 +332,6 @@ class RegistrationService(
 		}
 		val url = input.applicationUrl?.trim()?.ifEmpty { null }
 		if (url != null && !Regex("^https://[^\\s]+$").matches(url)) bad("The application link should start with https://")
-		// Replaced as a list; answers keep pointing at questions that stay (same ID when the label and position match).
 		val existing = dsl.selectFrom(CHAPTER_QUESTION).where(CHAPTER_QUESTION.CHAPTER_ID.eq(chapterId)).fetch().associateBy { it.label!! to it.position!! }
 		dsl.deleteFrom(CHAPTER_QUESTION).where(CHAPTER_QUESTION.CHAPTER_ID.eq(chapterId)).execute()
 		input.questions.forEachIndexed { i, q ->
@@ -396,12 +350,8 @@ class RegistrationService(
 		audit(actor, "chapter.registration_settings", "chapter", chapterId, chapterId)
 	}
 
-	// ---- Roster invites -------------------------------------------------------------------------------------------------
-
-	/** Parses a roster CSV (first_name, last_name, school_email, optional personal_email) and invites each row. */
 	@Transactional
 	fun roster(chapterId: UUID, csv: String, actor: UUID?): RosterResult {
-		// One upload per chapter at a time: two at once would each find nobody invited yet and invite everyone twice.
 		val chapter = dsl.selectFrom(CHAPTER).where(CHAPTER.ID.eq(chapterId)).forNoKeyUpdate().fetchSingle()
 		val lines = csv.lines().map { it.trim() }.filter { it.isNotEmpty() }
 		if (lines.isEmpty()) bad("The roster is empty")
@@ -417,15 +367,13 @@ class RegistrationService(
 			val first = cell("first_name"); val last = cell("last_name"); val school = cell("school_email")?.lowercase()
 			if (first == null || last == null || school == null || !EMAIL.matches(school)) { skipped += "row ${n + 2}: needs a name and a school email"; continue }
 			val personal = cell("personal_email")?.lowercase()
-			if (personal != null && !EMAIL.matches(personal)) { skipped += "row ${n + 2}: $personal isn't an email address"; continue } // second review L6
+			if (personal != null && !EMAIL.matches(personal)) { skipped += "row ${n + 2}: $personal isn't an email address"; continue }
 			val sameAddress = ROSTER_INVITE.CHAPTER_ID.eq(chapterId).and(DSL.lower(ROSTER_INVITE.SCHOOL_EMAIL).eq(school))
 			val open = ROSTER_INVITE.STATUS.`in`("sent", "started")
-			// An open invite whose link has run out no longer counts: mark it expired so the address can be invited again (review M3).
 			dsl.update(ROSTER_INVITE).set(ROSTER_INVITE.STATUS, "expired").where(sameAddress, open, ROSTER_INVITE.EXPIRES_AT.lt(OffsetDateTime.now())).execute()
 			if (dsl.fetchExists(ROSTER_INVITE, sameAddress, ROSTER_INVITE.STATUS.ne("expired"))) {
 				skipped += "row ${n + 2}: $school is already invited"; continue
 			}
-			// A placeholder token nobody has: the email, sent after commit, carries a new one (second review M4).
 			invited += dsl.insertInto(ROSTER_INVITE).set(ROSTER_INVITE.CHAPTER_ID, chapterId).set(ROSTER_INVITE.UPLOADED_BY, actor).set(ROSTER_INVITE.FIRST_NAME, first)
 				.set(ROSTER_INVITE.LAST_NAME, last).set(ROSTER_INVITE.SCHOOL_EMAIL, school).set(ROSTER_INVITE.PERSONAL_EMAIL, personal)
 				.set(ROSTER_INVITE.TOKEN_HASH, Tokens.hash(Tokens.new())).set(ROSTER_INVITE.EXPIRES_AT, OffsetDateTime.now().plus(LINK_LIFETIME))
@@ -442,9 +390,6 @@ class RegistrationService(
 			RosterInviteView(it.id!!, "${it.firstName} ${it.lastName}", it.schoolEmail!!, status, it.createdAt!!, it.expiresAt!!)
 		}
 
-	// ---- Claim links (national) ---------------------------------------------------------------------------------------------
-
-	/** Imported, unclaimed, not removed, with at least one address: who a claim link can go to. */
 	private fun claimable(chapter: String?) = dsl.selectDistinct(PERSON.ID, PERSON.FIRST_NAME, PERSON.SCHOOL_EMAIL, PERSON.PERSONAL_EMAIL, PERSON.ORG_EMAIL).from(PERSON)
 		.join(CHAPTER_MEMBERSHIP).on(CHAPTER_MEMBERSHIP.PERSON_ID.eq(PERSON.ID)).join(CHAPTER).on(CHAPTER.ID.eq(CHAPTER_MEMBERSHIP.CHAPTER_ID))
 		.where(PERSON.SOURCE_ID.isNotNull, PERSON.CLAIMED_AT.isNull, PERSON.STATUS.ne("removed"), PERSON.DELETED_AT.isNull,
@@ -462,10 +407,6 @@ class RegistrationService(
 		)
 	}
 
-	/**
-	 * Sends claim links (PRD: to every address on file; 14 days, single use) to people without an open one, at most
-	 * [limit] per call so a mistake can't email everyone at once. The emails go out after commit, in the background.
-	 */
 	@Transactional
 	fun sendClaims(chapter: String?, limit: Int, actor: UUID?): Int {
 		val open = dsl.select(CLAIM_LINK.PERSON_ID).from(CLAIM_LINK).where(CLAIM_LINK.EXPIRES_AT.gt(OffsetDateTime.now()), CLAIM_LINK.USED_AT.isNull).fetch().map { it.value1() }.toSet()
@@ -482,11 +423,6 @@ class RegistrationService(
 		return created.size
 	}
 
-	/**
-	 * Sends one person a new claim link (national, from the members table): for someone whose link ran out, went
-	 * astray, or who was never sent one. An earlier open link stops working, so only the newest one claims. The
-	 * one-month deadline still counts from their first link (decision 39).
-	 */
 	@Transactional
 	fun sendClaim(personId: UUID, actor: UUID?): ClaimSent {
 		val p = dsl.selectFrom(PERSON).where(PERSON.ID.eq(personId), PERSON.DELETED_AT.isNull).forUpdate().fetchOne()
@@ -506,13 +442,10 @@ class RegistrationService(
 		return ClaimSent(addresses.size, dsl.select(CLAIM_LINK.EXPIRES_AT).from(CLAIM_LINK).where(CLAIM_LINK.ID.eq(link)).fetchSingle().value1()!!)
 	}
 
-	/** A claim link row; the email, sent after commit, carries a new token (second review M4), so this one is a placeholder. */
 	private fun newClaimLink(person: UUID, addresses: List<String>, actor: UUID?): UUID =
 		dsl.insertInto(CLAIM_LINK).set(CLAIM_LINK.PERSON_ID, person).set(CLAIM_LINK.TOKEN_HASH, Tokens.hash(Tokens.new())).set(CLAIM_LINK.SENT_TO, addresses.toTypedArray())
 			.set(CLAIM_LINK.EXPIRES_AT, OffsetDateTime.now().plus(LINK_LIFETIME)).set(CLAIM_LINK.CREATED_BY, actor)
 			.returning(CLAIM_LINK.ID).fetchSingle().id!!
-
-	// ---- Helpers --------------------------------------------------------------------------------------------------------
 
 	fun record(id: UUID): RegistrationRecord = dsl.selectFrom(REGISTRATION).where(REGISTRATION.ID.eq(id)).fetchOne()
 		?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "No such registration")
@@ -529,7 +462,6 @@ class RegistrationService(
 	}
 }
 
-/** One CSV line into trimmed cells, keeping commas inside quoted values and reading "" as a quote (review L3). */
 internal fun csvCells(line: String): List<String> {
 	val cells = mutableListOf<String>()
 	val cell = StringBuilder()

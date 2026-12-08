@@ -30,15 +30,8 @@ import org.hack4impact.portal.tools.ToolRegistry
 import org.jooq.DSLContext
 import org.springframework.stereotype.Component
 
-/** The resolver's input built from the portal's tables, plus anything that couldn't be read. */
 data class LoadedWorld(val world: World, val warnings: List<String>)
 
-/**
- * Reads the portal's data into the resolver's [World]. Only current rows count: live chapter memberships, roles without
- * an end, members not removed. A malformed access level or a resource of an unknown tool is skipped with a warning
- * rather than failing the whole sync. Ported from the full portal for stage 2: no automation rules (stage 3; the
- * resolver gets an empty list) and no national projects, so a resource's chapter is used as it is.
- */
 @Component
 class WorldLoader(private val dsl: DSLContext, private val tools: ToolRegistry) {
 
@@ -66,7 +59,6 @@ class WorldLoader(private val dsl: DSLContext, private val tools: ToolRegistry) 
 			.fetch { ProjectMember(it.value1()!!, it.value2()!!, it.value3(), it.value4() in setOf("signed", "waived")) }
 
 		val resources = dsl.select(RESOURCE.ID, RESOURCE.TOOL, RESOURCE.CHAPTER_ID, RESOURCE.TAGS, RESOURCE.ARCHIVED_AT).from(RESOURCE).fetch().mapNotNull {
-			// A tool no code knows (a removed plugin): its resources are left out with a warning, not the whole sync.
 			val tool = Tool.fromKey(it.value2()) ?: run { warnings += "resource ${it.value1()} skipped: unknown tool '${it.value2()}'"; return@mapNotNull null }
 			Resource(it.value1()!!, tool, it.value3(), it.value4().orEmpty().filterNotNull().toSet(), it.value5() != null)
 		}

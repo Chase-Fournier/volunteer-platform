@@ -48,7 +48,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/** Stage 2 package 5: a lead sets up a project, its team and resources (from the full portal's step 8 tests). */
 @Import(TestcontainersConfiguration::class, FakeTools::class)
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -109,7 +108,6 @@ class ProjectTests(
 	private fun member(person: UUID, role: UUID = developer, slug: String = "rise-dc", as_: String = "lena@hack4impact.org") =
 		send("POST", "/api/chapters/umd/projects/$slug/members", """{"personId":"$person","roleId":"$role"}""", as_)
 
-	/** The background sync a change asks for: waited for, so it doesn't overlap the next test. */
 	private fun waitForOutbox() {
 		val deadline = System.currentTimeMillis() + 15_000
 		while (dsl.fetchCount(EVENT_PUBLICATION, EVENT_PUBLICATION.COMPLETION_DATE.isNull) > 0 && System.currentTimeMillis() < deadline) Thread.sleep(100)
@@ -146,7 +144,6 @@ class ProjectTests(
 		assertEquals("rise-dc", created.path("slug").asString())
 		assertEquals("Fall 2026", created.path("term").asString())
 		assertEquals("RISE DC Inc", created.path("partner").asString())
-		// The national template's standard resources, named by the convention.
 		assertEquals(
 			setOf("slack:umd-rise-dc", "google:umd-rise-dc@hack4impact.org", "github:umd-rise-dc", "vaultwarden:umd-rise-dc"),
 			created.path("resources").toList().map { "${it.path("tool").asString()}:${it.path("name").asString()}" }.toSet(),
@@ -156,7 +153,6 @@ class ProjectTests(
 
 		member(ada, techLead).andExpect { status { isOk() } }
 		val withAlan = body(member(alan).andExpect { status { isOk() } })
-		// A draft is previewed as if active: both get Slack; the gated GitHub team waits on their agreements.
 		assertTrue(withAlan.path("preview").path("asIfActive").asBoolean())
 		assertEquals(2, resource(withAlan, "slack").path("getting").asInt())
 		assertEquals(0, resource(withAlan, "github").path("getting").asInt())
@@ -165,7 +161,7 @@ class ProjectTests(
 		waitForOutbox()
 
 		engine.dryRun("manual")
-		assertEquals(0, body(send("GET", "/api/chapters/umd/projects/rise-dc")).path("planned").size()) // a draft changes nothing in the tools
+		assertEquals(0, body(send("GET", "/api/chapters/umd/projects/rise-dc")).path("planned").size())
 
 		send("POST", "/api/chapters/umd/projects/rise-dc/status", """{"status":"active"}""").andExpect { status { isOk() } }
 		waitForOutbox()
@@ -178,7 +174,6 @@ class ProjectTests(
 		assertTrue(after.path("activity").any { it.path("kind").asString() == "change" && it.path("text").asString().startsWith("Created") && it.path("actor").asString() == "Lena Test" })
 		assertTrue(after.path("planned").all { it.path("mode").asString() == "dry_run" && it.path("outcome").isNull })
 
-		// A real run of a live tool: the project shows what it did, with each outcome.
 		dsl.update(TOOL_SETTING).set(TOOL_SETTING.DRY_RUN, false).where(TOOL_SETTING.TOOL.eq("slack")).execute()
 		engine.run("manual", setOf(org.hack4impact.portal.resolver.Tool.SLACK))
 		val applied = body(send("GET", "/api/chapters/umd/projects/rise-dc")).path("planned").toList().filter { it.path("tool").asString() == "slack" }
@@ -193,9 +188,8 @@ class ProjectTests(
 		val requests = { dsl.fetchCount(dsl.selectFrom("portal.event_publication").where("serialized_event LIKE '%\"trigger\":\"change\"%'")) }
 		val before = requests()
 		member(ada, techLead).andExpect { status { isOk() } }
-		assertEquals(before + 1, requests()) // in the same transaction (decision 142)
+		assertEquals(before + 1, requests())
 
-		// Ada leads RISE DC: she sees it and changes its team, without a chapter role.
 		send("GET", "/api/chapters/umd/projects/rise-dc", as_ = "ada@hack4impact.org").andExpect {
 			status { isOk() }
 			jsonPath("$.canEdit") { value(false) }
@@ -203,7 +197,6 @@ class ProjectTests(
 		}
 		send("GET", "/api/chapters/umd/projects/rise-dc/candidates", as_ = "ada@hack4impact.org").andExpect { status { isOk() } }
 		member(bo, developer, as_ = "ada@hack4impact.org").andExpect { status { isOk() } }
-		// …but not the project's details, another project's team, or the chapter's projects.
 		send("PUT", "/api/chapters/umd/projects/rise-dc", """{"name":"Renamed"}""", as_ = "ada@hack4impact.org").andExpect { status { isForbidden() } }
 		member(bo, developer, slug = "food-bank", as_ = "ada@hack4impact.org").andExpect { status { isForbidden() } }
 		send("GET", "/api/chapters/umd/projects/food-bank", as_ = "ada@hack4impact.org").andExpect { status { isForbidden() } }
@@ -234,10 +227,10 @@ class ProjectTests(
 			jsonPath("$.detail") { value("Choose the person's project role") }
 		}
 		member(applicant).andExpect { status { isBadRequest() } }
-		member(gus).andExpect { status { isBadRequest() } } // Georgia Tech
+		member(gus).andExpect { status { isBadRequest() } }
 		member(ada).andExpect { status { isOk() } }
 		member(ada).andExpect { status { isConflict() } }
-		send("PUT", "$path/$ada", """{}""").andExpect { status { isBadRequest() } } // a role can't be taken away
+		send("PUT", "$path/$ada", """{}""").andExpect { status { isBadRequest() } }
 		send("PUT", "$path/$ada", """{"roleId":"$techLead"}""").andExpect { jsonPath("$.members[0].isLead") { value(true) } }
 		send("DELETE", "$path/$ada").andExpect { jsonPath("$.members.length()") { value(0) } }
 		assertNotNull(dsl.select(PROJECT_MEMBER.REMOVED_AT).from(PROJECT_MEMBER).where(PROJECT_MEMBER.PERSON_ID.eq(ada)).fetchSingle().value1())
@@ -253,16 +246,15 @@ class ProjectTests(
 			jsonPath("$.detail") { value("Choose the project's partner before starting it") }
 		}
 		dsl.update(PARTNER).set(PARTNER.DELETED_AT, java.time.OffsetDateTime.now()).where(PARTNER.ID.eq(rise)).execute()
-		send("PUT", "/api/chapters/umd/projects/no-partner", """{"name":"No Partner","partnerId":"$rise"}""").andExpect { status { isUnprocessableContent() } } // deleted
+		send("PUT", "/api/chapters/umd/projects/no-partner", """{"name":"No Partner","partnerId":"$rise"}""").andExpect { status { isUnprocessableContent() } }
 		dsl.update(PARTNER).setNull(PARTNER.DELETED_AT).where(PARTNER.ID.eq(rise)).execute()
 		send("PUT", "/api/chapters/umd/projects/no-partner", """{"name":"No Partner","partnerId":"$rise"}""").andExpect { status { isOk() } }
 		send("POST", "/api/chapters/umd/projects/no-partner/status", """{"status":"active"}""").andExpect {
 			status { isOk() }
 			jsonPath("$.startsOn") { value(LocalDate.now().toString()) }
 		}
-		send("PUT", "/api/chapters/umd/projects/no-partner", """{"name":"No Partner"}""").andExpect { status { isUnprocessableContent() } } // can't drop it once started
+		send("PUT", "/api/chapters/umd/projects/no-partner", """{"name":"No Partner"}""").andExpect { status { isUnprocessableContent() } }
 
-		// A start date already set stays.
 		create("Dated", extra = ""","startsOn":"2026-09-02"""")
 		send("POST", "/api/chapters/umd/projects/dated/status", """{"status":"active"}""").andExpect { jsonPath("$.startsOn") { value("2026-09-02") } }
 		waitForOutbox()
@@ -289,18 +281,17 @@ class ProjectTests(
 		create()
 		create("Food Bank")
 		val path = "/api/chapters/umd/projects/rise-dc/resources"
-		send("POST", path, """{"tool":"slack","name":"#UMD Rise Dc Design"}""").andExpect { status { isBadRequest() } } // spaces
-		send("POST", path, """{"tool":"slack","name":"umd-food-bank"}""").andExpect { status { isConflict() } } // exists: attach it instead
-		send("POST", path, """{"tool":"notion","name":"x"}""").andExpect { status { isBadRequest() } } // Notion pages are stage 4
+		send("POST", path, """{"tool":"slack","name":"#UMD Rise Dc Design"}""").andExpect { status { isBadRequest() } }
+		send("POST", path, """{"tool":"slack","name":"umd-food-bank"}""").andExpect { status { isConflict() } }
+		send("POST", path, """{"tool":"notion","name":"x"}""").andExpect { status { isBadRequest() } }
 		send("POST", path, """{"tool":"documenso","name":"x"}""").andExpect { status { isBadRequest() } }
-		send("POST", path, """{"tool":"figma","name":"x"}""").andExpect { status { isBadRequest() } } // not a registered tool
+		send("POST", path, """{"tool":"figma","name":"x"}""").andExpect { status { isBadRequest() } }
 		send("POST", path, """{"tool":"Slack","name":"umd-rise-dc-random"}""").andExpect { status { isOk() } }
-		// A lead names only the chapter's own: any other unused name (a group at any H4I address) is national's to add.
 		send("POST", path, """{"tool":"google","name":"finance@hack4impact.org"}""").andExpect { status { isBadRequest() } }
 		send("POST", path, """{"tool":"slack","name":"announcements"}""").andExpect { status { isBadRequest() } }
 		send("POST", path, """{"tool":"google","name":"finance@hack4impact.org"}""", as_ = "nora@hack4impact.org").andExpect { status { isOk() } }
 		assertEquals("slack", dsl.select(RESOURCE.TOOL).from(RESOURCE).where(RESOURCE.NAME.eq("umd-rise-dc-random")).fetchSingle().value1())
-		send("POST", path, """{"tool":"github","name":"umd-rise-dc-design","audience":"role"}""").andExpect { status { isBadRequest() } } // role missing
+		send("POST", path, """{"tool":"github","name":"umd-rise-dc-design","audience":"role"}""").andExpect { status { isBadRequest() } }
 
 		val design = body(send("POST", path, """{"tool":"slack","name":"#umd-rise-dc-design","audience":"role","roleId":"$developer","tags":["Design"]}""").andExpect { status { isOk() } })
 		val row = design.path("resources").first { it.path("name").asString() == "umd-rise-dc-design" }
@@ -317,7 +308,7 @@ class ProjectTests(
 		send("DELETE", "$path/$designId").andExpect { status { isOk() } }
 		assertNotNull(dsl.select(RESOURCE.ARCHIVED_AT).from(RESOURCE).where(RESOURCE.ID.eq(UUID.fromString(designId))).fetchSingle().value1())
 		send("DELETE", "$path/$foodBankSlack").andExpect { status { isOk() } }
-		assertEquals(null, dsl.select(RESOURCE.ARCHIVED_AT).from(RESOURCE).where(RESOURCE.ID.eq(foodBankSlack)).fetchSingle().value1()) // Food Bank still uses it
+		assertEquals(null, dsl.select(RESOURCE.ARCHIVED_AT).from(RESOURCE).where(RESOURCE.ID.eq(foodBankSlack)).fetchSingle().value1())
 		waitForOutbox()
 	}
 
@@ -341,8 +332,8 @@ class ProjectTests(
 		send("POST", path, """{"status":"paused"}""").andExpect { jsonPath("$.status") { value("paused") } }
 		send("POST", path, """{"status":"closed"}""").andExpect { jsonPath("$.status") { value("closed") } }
 		member(ada).andExpect { status { isConflict() } }
-		send("POST", "/api/chapters/umd/projects", """{"name":"RISE DC"}""").andExpect { status { isConflict() } } // the short name is taken
-		assertEquals(4, dsl.fetchCount(AUDIT_EVENT, AUDIT_EVENT.TARGET_TYPE.eq("project"))) // create and three status changes; refused changes leave no trace
+		send("POST", "/api/chapters/umd/projects", """{"name":"RISE DC"}""").andExpect { status { isConflict() } }
+		assertEquals(4, dsl.fetchCount(AUDIT_EVENT, AUDIT_EVENT.TARGET_TYPE.eq("project")))
 		waitForOutbox()
 	}
 
@@ -355,19 +346,17 @@ class ProjectTests(
 		assertEquals(1, summaries("ada@hack4impact.org"))
 		assertEquals("Your UMD projects and access", dsl.select(EMAIL_MESSAGE.SUBJECT).from(EMAIL_MESSAGE).where(EMAIL_MESSAGE.TEMPLATE.eq("access_summary")).fetchSingle().value1())
 		member(bo).andExpect { status { isOk() } }
-		assertEquals(1, summaries("ada@hack4impact.org")) // Bo joining changes nothing for Ada
+		assertEquals(1, summaries("ada@hack4impact.org"))
 		assertEquals(1, summaries("bo@hack4impact.org"))
 
-		// Her page: the project, and the channel because she's on it (the GitHub team after she signs).
 		send("GET", "/api/me/home", as_ = "ada@hack4impact.org").andExpect {
 			jsonPath("$.projects[0].name") { value("RISE DC") }
 			jsonPath("$.projects[0].role") { value("Developer") }
 			jsonPath("$.projects[0].canOpen") { value(false) }
 			jsonPath("$.access[?(@.tool == 'slack')].reasons[0]") { value("On RISE DC") }
-			jsonPath("$.access[?(@.tool == 'github')].state") { value("agreement_not_set_up") } // no Documenso in these tests (package 6 review R1)
+			jsonPath("$.access[?(@.tool == 'github')].state") { value("agreement_not_set_up") }
 		}
 		send("GET", "/api/chapters/umd/members/$ada/access").andExpect { jsonPath("$[?(@.tool == 'github')].reasons[0]") { value("After the RISE DC agreement, which isn't set up yet") } }
-		// Hers already sent before sending was switched off: she still has it to sign (package 8 review R3).
 		val template = dsl.insertInto(org.hack4impact.portal.db.tables.references.AGREEMENT_TEMPLATE).set(org.hack4impact.portal.db.tables.references.AGREEMENT_TEMPLATE.KIND, "project")
 			.set(org.hack4impact.portal.db.tables.references.AGREEMENT_TEMPLATE.NAME, "Project agreement").set(org.hack4impact.portal.db.tables.references.AGREEMENT_TEMPLATE.DOCUMENSO_TEMPLATE_ID, "t")
 			.set(org.hack4impact.portal.db.tables.references.AGREEMENT_TEMPLATE.VERSION, 1).returningResult(org.hack4impact.portal.db.tables.references.AGREEMENT_TEMPLATE.ID).fetchSingle().value1()
@@ -379,7 +368,6 @@ class ProjectTests(
 		send("GET", "/api/chapters/umd/members/$ada/access", as_ = "vic@hack4impact.org").andExpect { status { isForbidden() } }
 		send("GET", "/api/chapters/umd/members/$gus/access").andExpect { status { isNotFound() } }
 
-		// The summary's wording.
 		val text = Emails.accessSummary("Ada", "UMD", listOf("RISE DC"), emptyList(), listOf("#umd-rise-dc (Slack)"), emptyList(), listOf("umd-rise-dc (GitHub)"), "https://portal/projects/umd/rise-dc").text
 		assertContains(text, "You're on: RISE DC")
 		assertContains(text, "  - #umd-rise-dc (Slack)")
@@ -400,18 +388,15 @@ class ProjectTests(
 		assertEquals(0, dsl.fetchCount(SYNC_RUN))
 	}
 
-	// Package 5 review fixes ------------------------------------------------------------------------------------------
-
 	@Test
 	fun `nobody is promised access the sync won't give (review R2)`() {
 		val created = create()
 		val slackId = UUID.fromString(resource(created, "slack").path("resourceId").asString())
-		dsl.update(RESOURCE).set(RESOURCE.MANAGED, "unmanaged").where(RESOURCE.ID.eq(slackId)).execute() // national left the channel alone
+		dsl.update(RESOURCE).set(RESOURCE.MANAGED, "unmanaged").where(RESOURCE.ID.eq(slackId)).execute()
 		send("POST", "/api/chapters/umd/projects/rise-dc/status", """{"status":"active"}""").andExpect { status { isOk() } }
 		member(ada).andExpect { status { isOk() } }
 		waitForOutbox()
 
-		// The summary's snapshot: not the unmanaged channel, nor the Google group (no Google adapter in these tests).
 		val adaGets = summaries.snapshot().grants.keys.filter { it.first == ada }.map { it.second }.toSet()
 		val google = UUID.fromString(resource(created, "google").path("resourceId").asString())
 		assertTrue(slackId !in adaGets && google !in adaGets, adaGets.toString())
@@ -425,7 +410,7 @@ class ProjectTests(
 	fun `a partner deleted after it was picked blocks only starting, and national is told why it can't add it (review R3)`() {
 		create()
 		dsl.update(PARTNER).set(PARTNER.DELETED_AT, java.time.OffsetDateTime.now()).where(PARTNER.ID.eq(rise)).execute()
-		send("PUT", "/api/chapters/umd/projects/rise-dc", """{"name":"RISE DC 2","termId":"$fall","partnerId":"$rise"}""").andExpect { status { isOk() } } // unchanged partner
+		send("PUT", "/api/chapters/umd/projects/rise-dc", """{"name":"RISE DC 2","termId":"$fall","partnerId":"$rise"}""").andExpect { status { isOk() } }
 		send("POST", "/api/chapters/umd/projects/rise-dc/status", """{"status":"active"}""").andExpect {
 			status { isUnprocessableContent() }
 			jsonPath("$.detail") { value(org.hamcrest.Matchers.containsString("was deleted in the member database")) }
@@ -455,7 +440,6 @@ class ProjectTests(
 		val project = UUID.fromString(create().path("id").asString())
 		val channel = UUID.randomUUID()
 		val before = AccessSummaries.Snapshot(emptyMap(), emptySet(), emptySet())
-		// Between the snapshots: Ada joined this project; Bo gained something elsewhere (another lead's change).
 		val after = AccessSummaries.Snapshot(mapOf((bo to channel) to org.hack4impact.portal.resolver.Access.WRITE), emptySet(), setOf(ada to project))
 		val sent = transactionsDo { summaries.send(before, after, project) }
 		assertEquals(1, sent)
@@ -470,7 +454,7 @@ class ProjectTests(
 		send("PUT", "/api/chapters/umd/projects/rise-dc/resources/$github", """{"audience":"team","access":"admin","requiresAgreement":true}""").andExpect { status { isOk() } }
 		member(ada).andExpect { status { isOk() } }
 		send("GET", "/api/me/home", as_ = "ada@hack4impact.org").andExpect {
-			jsonPath("$.access[?(@.tool == 'github')].state") { value("agreement_not_set_up") } // no Documenso in these tests (package 6 review R1)
+			jsonPath("$.access[?(@.tool == 'github')].state") { value("agreement_not_set_up") }
 			jsonPath("$.access[?(@.tool == 'github')].access") { value("admin") }
 		}
 		waitForOutbox()

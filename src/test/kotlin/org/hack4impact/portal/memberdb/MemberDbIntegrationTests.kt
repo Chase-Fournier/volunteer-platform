@@ -39,11 +39,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/**
- * The member database as an integration (wiki: staged-rollout, decision 162), against the fake member database with
- * the changes Khoa agreed to: what the portal writes for a new member and for a claim, conflicts and retries, dry run
- * and pause, and the pull with drift.
- */
 @Import(TestcontainersConfiguration::class)
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -83,7 +78,6 @@ class MemberDbIntegrationTests(
 
 	private fun state(person: UUID) = dsl.selectFrom(MEMBER_DB_WRITE).where(MEMBER_DB_WRITE.PERSON_ID.eq(person)).fetchSingle()
 
-	/** Someone who joined through the portal: approved, with their school profile, a verified GitHub account and a new H4I address. */
 	private fun newMember(first: String = "Nia"): UUID {
 		val umd = dsl.select(CHAPTER.ID).from(CHAPTER).where(CHAPTER.CODE.eq("umd")).fetchSingle().value1()!!
 		val term = dsl.select(TERM.ID).from(TERM).where(TERM.SOURCE_ID.eq(UUID.fromString(FALL_2025))).fetchSingle().value1()
@@ -106,8 +100,8 @@ class MemberDbIntegrationTests(
 	fun seed() {
 		MemberDbFixture.resetWritable()
 		dsl.emptyPortalTables()
-		dsl.insertInto(MEMBER_DB_STATE).defaultValues().execute() // dry run, as the migration leaves it
-		assertEquals("completed", pull.pull().status) // chapters, terms and the seeded volunteers come in
+		dsl.insertInto(MEMBER_DB_STATE).defaultValues().execute()
+		assertEquals("completed", pull.pull().status)
 		dsl.insertInto(PERSON).set(PERSON.FIRST_NAME, "Nora").set(PERSON.LAST_NAME, "National").set(PERSON.STATUS, "active").set(PERSON.ORG_EMAIL, "nora@hack4impact.org")
 			.returningResult(PERSON.ID).fetchSingle().value1()!!.also { dsl.insertInto(NATIONAL_ADMIN).set(NATIONAL_ADMIN.PERSON_ID, it).execute() }
 	}
@@ -120,13 +114,13 @@ class MemberDbIntegrationTests(
 		mvc.get("/api/national/member-db/writes/$nia/preview") { with(signedIn("nora@hack4impact.org")) }.andExpect {
 			status { isOk() }
 			jsonPath("$.newVolunteer") { value(true) }
-			jsonPath("$.fields['volunteers.email']") { value("nia@personal.test") } // the personal address, when there is one (Q50)
+			jsonPath("$.fields['volunteers.email']") { value("nia@personal.test") }
 			jsonPath("$.fields['academic_profiles.graduation_term_id']") { value(FALL_2025) }
 		}
 
 		writesOn()
 		assertEquals(1, writer.runDue())
-		val v = one("SELECT * FROM volunteers WHERE id = ?", nia) // the volunteer shares the portal's ID
+		val v = one("SELECT * FROM volunteers WHERE id = ?", nia)
 		assertEquals("Nia", v["first_name"])
 		assertEquals("nia@personal.test", v["email"])
 		assertEquals("nia@umd.hack4impact.org", v["org_email"])
@@ -148,7 +142,6 @@ class MemberDbIntegrationTests(
 			assertNotNull(writtenAt)
 		}
 
-		// Written again (a later change): an update, not a second volunteer or profile.
 		writes.request(nia)
 		assertEquals(1, writer.runDue())
 		assertEquals(1L, one("SELECT count(*) AS n FROM academic_profiles WHERE volunteer_id = ?", nia)["n"])
@@ -170,7 +163,7 @@ class MemberDbIntegrationTests(
 		assertEquals("active", v["status"])
 		assertEquals("student", v["type"])
 		assertEquals(listOf("4242"), memberDb.sql("SELECT external_id FROM volunteer_accounts WHERE volunteer_id = ?::uuid AND provider = 'github'").param(ALAN).query(String::class.java).list())
-		val profile = one("SELECT id, degree_type FROM academic_profiles WHERE volunteer_id = ?::uuid", ALAN) // their existing profile, updated
+		val profile = one("SELECT id, degree_type FROM academic_profiles WHERE volunteer_id = ?::uuid", ALAN)
 		assertEquals(UUID.fromString("60000000-0000-0000-0000-000000000003"), profile["id"])
 		assertEquals("Master's", profile["degree_type"])
 	}
@@ -180,24 +173,23 @@ class MemberDbIntegrationTests(
 		writesOn()
 		val alan = imported(ALAN)
 		dsl.update(PERSON).set(PERSON.CLAIMED_AT, OffsetDateTime.now()).where(PERSON.ID.eq(alan)).execute()
-		// Ada's GitHub ID in the member database, which the portal doesn't have for her (it would refuse the link itself).
 		dsl.deleteFrom(TOOL_ACCOUNT).where(TOOL_ACCOUNT.TOOL.eq("github"), TOOL_ACCOUNT.EXTERNAL_ID.eq("1234567")).execute()
 		dsl.update(TOOL_ACCOUNT).set(TOOL_ACCOUNT.EXTERNAL_ID, "1234567").set(TOOL_ACCOUNT.STATE, "confirmed")
 			.where(TOOL_ACCOUNT.PERSON_ID.eq(alan), TOOL_ACCOUNT.TOOL.eq("github")).execute()
 		writes.request(alan)
 		assertEquals(0, writer.runDue())
 		with(state(alan)) {
-			assertEquals("failed", state) // retrying won't help
+			assertEquals("failed", state)
 			assertTrue("linked to another volunteer" in lastError!!, lastError)
 		}
-		assertEquals("Alan", one("SELECT first_name FROM volunteers WHERE id = ?::uuid", ALAN)["first_name"]) // nothing half-written
+		assertEquals("Alan", one("SELECT first_name FROM volunteers WHERE id = ?::uuid", ALAN)["first_name"])
 
 		mvc.post("/api/national/member-db/writes/$alan/retry") { with(signedIn("nora@hack4impact.org")); with(csrf()) }.andExpect {
 			status { isOk() }
 			jsonPath("$.waiting[0].name") { value("Alan Alumnus") }
 		}
 
-		val nia = newMember("N".repeat(200)) // longer than the member database allows: an error that isn't a conflict
+		val nia = newMember("N".repeat(200))
 		dsl.update(MEMBER_DB_WRITE).setNull(MEMBER_DB_WRITE.NEXT_TRY_AT).where(MEMBER_DB_WRITE.PERSON_ID.eq(alan)).execute()
 		writer.runDue()
 		with(state(nia)) {
@@ -212,8 +204,8 @@ class MemberDbIntegrationTests(
 		writesOn()
 		val nia = newMember()
 		writer.runDue()
-		assertEquals("completed", pull.pull().status) // the write itself changed the member database
-		assertEquals("unchanged", pull.pull().status) // nothing since
+		assertEquals("completed", pull.pull().status)
+		assertEquals("unchanged", pull.pull().status)
 
 		memberDb.sql("UPDATE volunteers SET first_name = 'Changed' WHERE id = ?").param(nia).update()
 		memberDb.sql("INSERT INTO volunteer_accounts (volunteer_id, provider, external_id) VALUES (?, 'slack', 'U0NIA')").param(nia).update()
@@ -224,8 +216,8 @@ class MemberDbIntegrationTests(
 		assertEquals("volunteers.first_name", drift.field)
 		assertEquals("Nia", drift.portalValue)
 		assertEquals("Changed", drift.memberDbValue)
-		assertEquals("Nia", dsl.select(PERSON.FIRST_NAME).from(PERSON).where(PERSON.ID.eq(nia)).fetchSingle().value1()) // reported, not taken (Q49)
-		assertTrue(dsl.fetchExists(TOOL_ACCOUNT, TOOL_ACCOUNT.PERSON_ID.eq(nia), TOOL_ACCOUNT.TOOL.eq("slack"), TOOL_ACCOUNT.EXTERNAL_ID.eq("U0NIA"))) // the member database's
+		assertEquals("Nia", dsl.select(PERSON.FIRST_NAME).from(PERSON).where(PERSON.ID.eq(nia)).fetchSingle().value1())
+		assertTrue(dsl.fetchExists(TOOL_ACCOUNT, TOOL_ACCOUNT.PERSON_ID.eq(nia), TOOL_ACCOUNT.TOOL.eq("slack"), TOOL_ACCOUNT.EXTERNAL_ID.eq("U0NIA")))
 
 		mvc.get("/api/national/member-db") { with(signedIn("nora@hack4impact.org")) }.andExpect {
 			jsonPath("$.drift[0].field") { value("volunteers.first_name") }
@@ -233,12 +225,12 @@ class MemberDbIntegrationTests(
 		}
 		memberDb.sql("UPDATE volunteers SET first_name = 'Nia' WHERE id = ?").param(nia).update()
 		assertEquals(0, pull.pull().drift)
-		assertEquals(0, dsl.fetchCount(MEMBER_DB_DRIFT)) // agree again: cleared
+		assertEquals(0, dsl.fetchCount(MEMBER_DB_DRIFT))
 	}
 
 	@Test
 	fun `a new partner or project role in the member database is pulled in`() {
-		assertEquals("unchanged", pull.pull().status) // seed() pulled
+		assertEquals("unchanged", pull.pull().status)
 
 		memberDb.sql("INSERT INTO partners (name, status) VALUES ('Pulled Partner', 'active')").update()
 		assertEquals("completed", pull.pull().status)
@@ -260,14 +252,14 @@ class MemberDbIntegrationTests(
 			assertEquals(MemberDbPull.DELETED, field)
 			assertTrue(memberDbValue!!.startsWith("deleted on 2026-10-1"), memberDbValue)
 		}
-		assertTrue(dsl.fetchExists(PERSON, PERSON.ID.eq(ada), PERSON.STATUS.ne("removed"))) // reported, not acted on
+		assertTrue(dsl.fetchExists(PERSON, PERSON.ID.eq(ada), PERSON.STATUS.ne("removed")))
 
-		memberDb.sql("UPDATE volunteers SET deleted_at = NULL WHERE id = ?::uuid").param(ADA).update() // restored there
+		memberDb.sql("UPDATE volunteers SET deleted_at = NULL WHERE id = ?::uuid").param(ADA).update()
 		assertEquals(0, pull.pull().drift)
 		assertEquals(0, dsl.fetchCount(MEMBER_DB_DRIFT))
 
 		memberDb.sql("UPDATE volunteers SET deleted_at = now() WHERE id = ?::uuid").param(ADA).update()
-		dsl.update(PERSON).set(PERSON.STATUS, "removed").where(PERSON.ID.eq(ada)).execute() // national removed them here too
+		dsl.update(PERSON).set(PERSON.STATUS, "removed").where(PERSON.ID.eq(ada)).execute()
 		assertEquals(0, pull.pull().drift)
 	}
 
@@ -281,7 +273,7 @@ class MemberDbIntegrationTests(
 
 		val change = { body: String -> mvc.put("/api/national/member-db") { with(signedIn("nora@hack4impact.org")); with(csrf()); contentType = MediaType.APPLICATION_JSON; content = body } }
 		change("""{"dryRun":false,"paused":false}""").andExpect { status { isOk() }; jsonPath("$.dryRun") { value(false) } }
-		change("""{"dryRun":false,"paused":true}""").andExpect { status { isBadRequest() } } // why?
+		change("""{"dryRun":false,"paused":true}""").andExpect { status { isBadRequest() } }
 		change("""{"dryRun":false,"paused":true,"reason":"Khoa is migrating the member database"}""").andExpect { jsonPath("$.paused") { value(true) } }
 		newMember()
 		assertEquals(0, writer.runDue())

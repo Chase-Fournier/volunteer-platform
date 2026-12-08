@@ -4,7 +4,6 @@ import org.junit.jupiter.api.Test
 import java.time.LocalDateTime
 import kotlin.test.assertEquals
 
-/** The sandbox suite's parts that run without the sandboxes (stage 2 package 9); the suite itself is scripts/sandbox-e2e.sh. */
 class SandboxE2ETests {
 	private val at = LocalDateTime.of(2026, 11, 1, 15, 42, 7)
 

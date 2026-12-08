@@ -12,10 +12,6 @@ import org.hack4impact.portal.resolver.Access
 import org.hack4impact.portal.resolver.Tool
 import tools.jackson.databind.JsonNode
 
-/**
- * Reads Google Workspace through the Directory API: users (optionally limited to one org unit, e.g. the
- * sandbox OU), groups, and group members. Owners and managers count as ADMIN; nested groups are left out.
- */
 class GoogleReadAdapter(
 	private val baseUrl: String,
 	private val customer: String,
@@ -23,10 +19,6 @@ class GoogleReadAdapter(
 	private val token: () -> String,
 	private val http: HttpJson = HttpJson(Tool.GOOGLE),
 	private val pageSize: Int = 200,
-	/**
-	 * Only groups whose email or name matches are listed or read (wiki decision 61). Groups aren't scoped by org
-	 * unit, so without this a sandbox setup would read every real group in the domain. Null = every group.
-	 */
 	private val groupScope: Regex? = null,
 ) : ReadAdapter {
 	override val tool = Tool.GOOGLE

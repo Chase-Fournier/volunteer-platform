@@ -8,7 +8,6 @@ import org.springframework.context.annotation.Import
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** Second review (test gaps): the nightly deletes run against the real schema, and keep what they should. */
 @Import(TestcontainersConfiguration::class)
 @SpringBootTest(properties = ["portal.sync.on-request=false"])
 class HousekeepingTests(@Autowired private val dsl: DSLContext, @Autowired private val housekeeping: Housekeeping) {
@@ -44,6 +43,6 @@ class HousekeepingTests(@Autowired private val dsl: DSLContext, @Autowired priva
 		assertEquals(2L, count("SELECT count(*) FROM portal.event_publication"))
 		assertEquals(1L, count("SELECT count(*) FROM portal.email_code"))
 		assertEquals(1L, count("SELECT count(*) FROM portal.applicant_session WHERE token_hash = 'live'"))
-		assertEquals(mapOf("syncNotes" to 0, "finishedEvents" to 0, "emailCodes" to 0, "applicantSessions" to 0), housekeeping.clean()) // nothing twice
+		assertEquals(mapOf("syncNotes" to 0, "finishedEvents" to 0, "emailCodes" to 0, "applicantSessions" to 0), housekeeping.clean())
 	}
 }

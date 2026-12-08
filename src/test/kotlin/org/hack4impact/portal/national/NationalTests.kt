@@ -25,7 +25,6 @@ import org.springframework.test.web.servlet.post
 import java.util.UUID
 import kotlin.test.assertEquals
 
-/** National's admin queue: things the portal couldn't do itself, marked done or cancelled by national only. */
 @Import(TestcontainersConfiguration::class)
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -70,7 +69,7 @@ class NationalTests(@Autowired private val mvc: MockMvc, @Autowired private val 
 		}
 		decide(task, """{"action":"done"}""").andExpect { status { isOk() }; jsonPath("$[?(@.status == 'done')].doneBy") { value("Nora Test") } }
 		assertEquals("done", status(task))
-		decide(task, """{"action":"cancel"}""").andExpect { status { isConflict() } } // already done
+		decide(task, """{"action":"cancel"}""").andExpect { status { isConflict() } }
 		decide(other, """{"action":"cancel","reason":"same person, two accounts"}""").andExpect { status { isOk() } }
 		assertEquals("cancelled", status(other))
 		decide(other, """{"action":"maybe"}""").andExpect { status { isBadRequest() } }

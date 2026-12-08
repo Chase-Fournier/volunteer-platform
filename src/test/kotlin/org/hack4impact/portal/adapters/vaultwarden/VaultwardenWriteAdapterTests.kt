@@ -37,7 +37,6 @@ class VaultwardenWriteAdapterTests {
 		server.resetAll()
 		adapter = VaultwardenWriteAdapter(server.baseUrl(), "org1", { "vw-token" }, TestAccount.PASSWORD)
 		json(get(urlEqualTo("/api/accounts/profile")), """{"email":"${TestAccount.EMAIL}"}""")
-		// Pre-login is public: no token.
 		server.stubFor(post(urlEqualTo("/identity/accounts/prelogin")).willReturn(aResponse().withHeader("Content-Type", "application/json")
 			.withBody("""{"kdf":0,"kdfIterations":${TestAccount.ITERATIONS}}""")))
 		json(get(urlEqualTo("/api/sync?excludeDomains=true")), """{"profile":{"key":"${TestAccount.protectedUserKey}","privateKey":"${TestAccount.protectedPrivateKey}",

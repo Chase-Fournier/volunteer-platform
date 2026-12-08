@@ -45,7 +45,6 @@ import java.util.UUID
 import javax.sql.DataSource
 import kotlin.system.exitProcess
 
-/** The prefix of everything a run creates, `sandbox-<user>-<yyyymmddhhmmss>-`: lowercase letters, digits and dashes, as every tool accepts. */
 internal fun sandboxPrefix(user: String, now: LocalDateTime): String {
 	val who = user.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(20).trim('-').ifEmpty { "tester" }
 	return "sandbox-$who-${now.format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"))}-"
@@ -55,44 +54,15 @@ internal fun sandboxPrefix(user: String, now: LocalDateTime): String {
 data class SandboxE2EProperties(
 	val enabled: Boolean = false,
 	val fixture: String = "sandbox-fixture.yml",
-	/** Must be true: the suite empties the local portal database first. */
 	val resetDatabase: Boolean = false,
-	/** Leave the created channel, group, team and collection in the tools (to look at them). */
 	val keep: Boolean = false,
-	/** Who runs it: the created resources start with `sandbox-<user>-<yyyymmddhhmmss>-`, so two testers don't collide. */
 	val user: String = System.getProperty("user.name") ?: "tester",
-	/** The Google group's domain (the sandbox group scope must match the prefix). */
 	val googleDomain: String = "hack4impact.org",
-	/** The Documenso template (`envelope_…`) the project agreement is sent from; empty: the agreement isn't sent. */
 	val agreementTemplate: String = "",
-	/** How long to wait for someone to sign the agreement (and accept a vault invite) by hand; zero: don't wait. */
 	val waitForSignature: Duration = Duration.ZERO,
-	/** Sign the agreement through the LOCAL sandbox Documenso as its signing page does (refused for any other Documenso). */
 	val signLocally: Boolean = false,
 )
 
-/**
- * Stage 2 package 9: really changes the sandboxes through the sync engine, and checks each tool after each step
- * (the full portal's step 9 suite, cut down to stage 2: no drafts, rules, Notion or registration).
- *
- *  1. Setup: the fixture's people in an emptied LOCAL database; a project made through [ProjectService] with the
- *     standard resources for each tool that has a write adapter, named `sandbox-<user>-<yyyymmddhhmmss>-…`; its team
- *     added and the project started. Everyone has signed the project agreement but one person (the signer).
- *  2. Agreement: with Documenso and a template, the signer's agreement is sent and waits for a signature there.
- *  3. Apply: the run creates the resources and adds everyone it can; the tools must show them, and the signer must
- *     be held back from the gated ones (GitHub, Vaultwarden).
- *  4. Vaultwarden: people invited by email accept (a local Vaultwarden without mail accepts for registered users;
- *     otherwise by hand in Mailpit), and the next run confirms them.
- *  5. Again: a second run must have nothing left to do.
- *  6. Sign: the signer signs (in the local Documenso by the suite, in a real one by hand with `--sign`; without
- *     Documenso the suite records it), the portal sees it and keeps the signed PDF, and the
- *     `agreement` run gives them the gated resources.
- *  7. Remove: one member leaves the project; the run takes their access away.
- *  8. Close: the project closes; the run takes everyone's access away and archives the Slack channel.
- *  9. Cleanup: the created resources are archived or deleted (unless `keep`), the test agreement deleted.
- *
- * Run with scripts/sandbox-e2e.sh.
- */
 @Component
 @ConditionalOnBooleanProperty("portal.sandbox-e2e.enabled")
 class SandboxE2E(
@@ -145,7 +115,6 @@ class SandboxE2E(
 		check(tools.isNotEmpty()) { "no write adapters: set PORTAL_ADAPTERS_<TOOL>_WRITE=true for the sandboxes" }
 		val gated = tools.filter { it in registry.sensitive }.toSet()
 
-		// 1. Setup.
 		resetSandboxDatabase(dsl, dataSource, registry, properties.resetDatabase, "portal.sandbox-e2e.reset-database")
 		val chapter = fixture["chapter"] as Map<String, Any?>
 		val code = chapter["code"] as String
@@ -173,7 +142,6 @@ class SandboxE2E(
 			.where(PROJECT_RESOURCE.PROJECT_ID.eq(projectId)).fetch().associate { Tool.valueOf(it.value1()!!.uppercase()) to it.value2()!! }
 		check("SETUP", "project ${project().slug} started with ${team.size} people and ${resources.size} resources named $prefix$code-e2e", resources.keys == tools.toSet())
 
-		// The signer: someone with an account in a gated tool, or an address Vaultwarden can invite. Everyone else has signed.
 		val signer = team.firstOrNull { p ->
 			gated.any { tool -> dsl.fetchExists(TOOL_ACCOUNT, TOOL_ACCOUNT.PERSON_ID.eq(p), TOOL_ACCOUNT.TOOL.eq(tool.name.lowercase())) } ||
 				(Tool.VAULTWARDEN in gated && dsl.fetchExists(PERSON, PERSON.ID.eq(p), PERSON.ORG_EMAIL.isNotNull))
@@ -183,7 +151,6 @@ class SandboxE2E(
 		dsl.update(TOOL_SETTING).set(TOOL_SETTING.DRY_RUN, false).where(TOOL_SETTING.TOOL.`in`(tools.map { it.name.lowercase() })).execute()
 		report.appendLine("Run $prefix: ${tools.joinToString { it.name.lowercase() }}, ${team.size} people${signer?.let { ", signer ${names[it]}" } ?: ""}")
 
-		// Each person's accounts in a tool: the fixture's, plus any the tool lists under their address (an accepted invite).
 		val listed = mutableMapOf<Tool, List<org.hack4impact.portal.adapters.ToolAccount>>()
 		fun relist(tool: Tool) = readerOf.getValue(tool).accounts().also { listed[tool] = it }
 		fun accountsOf(tool: Tool, person: UUID): Set<String> {
@@ -194,21 +161,17 @@ class SandboxE2E(
 		}
 		fun externalId(tool: Tool) = dsl.select(RESOURCE.EXTERNAL_ID).from(RESOURCE).where(RESOURCE.ID.eq(resources.getValue(tool))).fetchSingle().value1()
 		fun outcomes(runId: UUID?) = dsl.select(SYNC_CHANGE.KIND, SYNC_CHANGE.OUTCOME, SYNC_CHANGE.PERSON_ID, SYNC_CHANGE.ERROR).from(SYNC_CHANGE).where(SYNC_CHANGE.RUN_ID.eq(runId)).fetch()
-		/** Explicit members only: access through a role (a Vaultwarden owner) isn't the portal's. */
 		fun membersIn(tool: Tool): Set<String>? = externalId(tool)?.let { ext ->
 			try { readerOf.getValue(tool).members(ext).filterNot { it.implicit }.map { it.accountId }.toSet() } catch (e: AdapterException) { null }
 		}
 		fun has(tool: Tool, person: UUID, there: Set<String>?) = there != null && accountsOf(tool, person).any { it in there }
 
 		var envelope: String? = null
-		var confirmedEarlier = 0 // Vaultwarden: members the apply run already confirmed (a local Vaultwarden accepts at once)
-		/** Who on the team the tool lists as an explicit member now. */
+		var confirmedEarlier = 0
 		fun holders(tool: Tool) = membersIn(tool).let { there -> team.filter { has(tool, it, there) }.toSet() }
 		try {
-			// 2. Agreement.
 			envelope = agreementPhase(projectId, signer, gated)
 
-			// 3. Apply.
 			for (r in engine.run("manual", tools.toSet())) {
 				val changes = outcomes(r.runId)
 				check(r.tool, "apply: run ${r.status}", r.status == "completed", r.error ?: "")
@@ -217,8 +180,6 @@ class SandboxE2E(
 				val added = changes.filter { it.value1() == "add" && it.value2() in setOf("applied", "invited") }.mapNotNull { it.value3() }.toSet()
 				val expected = team.filter { r.tool !in gated || it != signer }
 				relist(r.tool)
-				// Everyone expected is added or invited, except someone with no account the tool could use, whose grant
-				// waits for one (review R2). At least one real add, so the tool itself is exercised.
 				val waiting = changes.filter { it.value1() == "add" && it.value2() == "waiting" }.mapNotNull { it.value3() }.filter { accountsOf(r.tool, it).isEmpty() }.toSet()
 				val unexplained = expected.filter { it !in added && it !in waiting }
 				val detail = (unexplained.map { p -> "${names[p]}: ${changes.firstOrNull { it.value1() == "add" && it.value3() == p }?.let { "${it.value2()}${it.value4()?.let { e -> " $e" } ?: ""}" } ?: "nothing planned"}" } +
@@ -239,16 +200,13 @@ class SandboxE2E(
 				}
 			}
 
-			// 4. Vaultwarden: invited people accept, and the next run confirms them.
 			if (Tool.VAULTWARDEN in tools) vaultwardenPhase(team, names, confirmedEarlier, ::relist, ::accountsOf, ::membersIn, ::has)
 
-			// 5. Again: nothing left to do.
 			for (r in engine.run("manual", tools.toSet())) {
 				val repeated = outcomes(r.runId).filter { (it.value1() == "add" || it.value1() == "create_resource") && it.value2() in setOf("applied", "invited", "queued") }
 				check(r.tool, "again: nothing left to do", r.status == "completed" && repeated.isEmpty(), "${repeated.size} changes repeated${r.error?.let { ", $it" } ?: ""}")
 			}
 
-			// 6. Sign.
 			if (signer != null && gated.isNotEmpty()) {
 				val signed = signPhase(projectId, signer, envelope)
 				if (signed) {
@@ -261,7 +219,6 @@ class SandboxE2E(
 				}
 			}
 
-			// 7. Remove: the last team member leaves.
 			val leaving = team.last()
 			val hadBefore = tools.associateWith { leaving in holders(it) }
 			projects.removeMember(chapterId, project(), leaving, national)
@@ -274,7 +231,6 @@ class SandboxE2E(
 					r.error ?: "removed ${removed.size}")
 			}
 
-			// 8. Close: everyone else loses access, and the Slack channel is archived.
 			val beforeClose = tools.associateWith { holders(it) }
 			projects.setStatus(chapterId, project(), "closed", national)
 			for (r in engine.run("manual", tools.toSet())) {
@@ -293,15 +249,13 @@ class SandboxE2E(
 				}
 			}
 		} catch (e: RuntimeException) {
-			// Still clean up and report: a crash mustn't leave real channels and teams behind unnoticed.
 			log.error("Sandbox suite stopped early", e)
 			failures++
 			report.appendLine("FAIL  stopped early: ${e.javaClass.simpleName}: ${e.message}")
 		} finally {
-			// 9. Cleanup.
 			envelope?.let { id ->
 				val ok = try {
-					runCatching { documenso.ifAvailable!!.cancel(id, "Sandbox suite cleanup") } // a signed one can't be cancelled; deleting is enough
+					runCatching { documenso.ifAvailable!!.cancel(id, "Sandbox suite cleanup") }
 					documenso.ifAvailable!!.delete(id); true
 				} catch (e: AdapterException) { note("cleanup agreement: ${e.message}"); false }
 				check("DOCUMENSO", "cleanup: deleted the test agreement", ok)
@@ -310,12 +264,10 @@ class SandboxE2E(
 				for (tool in tools) {
 					val row = dsl.select(RESOURCE.EXTERNAL_ID, RESOURCE.ARCHIVED_AT).from(RESOURCE).where(RESOURCE.ID.eq(resources[tool])).fetchOne() ?: continue
 					val ext = row.value1() ?: continue
-					if (row.value2() != null) continue // archived when the project closed
+					if (row.value2() != null) continue
 					val ok = try { writers.first { it.tool == tool }.archive(ext); true } catch (e: AdapterException) { note("cleanup $tool: ${e.message}"); false }
 					check(tool, "cleanup: ${if (tool == Tool.SLACK) "archived" else "deleted"} $ext", ok)
 				}
-				// Vaultwarden: the people this run invited leave the organization again, so the next run invites (and
-				// confirms) them too. Removing someone from the organization isn't something the portal does.
 				if (Tool.VAULTWARDEN in tools) {
 					val invited = dsl.selectDistinct(SYNC_CHANGE.PERSON_ID).from(SYNC_CHANGE).join(SYNC_RUN).on(SYNC_RUN.ID.eq(SYNC_CHANGE.RUN_ID))
 						.where(SYNC_RUN.TOOL.eq("vaultwarden"), SYNC_CHANGE.KIND.eq("add"), SYNC_CHANGE.OUTCOME.eq("invited")).fetch().mapNotNull { it.value1() }
@@ -334,10 +286,6 @@ class SandboxE2E(
 		return failures == 0
 	}
 
-	/**
-	 * Signs [envelope]'s signature field and completes it as its recipient, with the two calls Documenso's signing page
-	 * makes (its tRPC API, v2.20). Only for the local sandbox: the suite stands in for the person signing.
-	 */
 	private fun signLocally(base: String, envelope: String) {
 		val http = org.hack4impact.portal.adapters.HttpJson(Tool.DOCUMENSO)
 		val e = http.get("$base/api/v2/envelope/${org.hack4impact.portal.adapters.HttpJson.encode(envelope)}", mapOf("Authorization" to adapterProperties.documenso.token)).body
@@ -350,7 +298,6 @@ class SandboxE2E(
 		http.postJson("$base/api/trpc/recipient.completeDocumentWithToken", mapOf("json" to mapOf("token" to token, "documentId" to document)), origin)
 	}
 
-	/** Removes a member from the Vaultwarden organization (sandbox cleanup only). */
 	private fun leaveOrganization(memberId: String) {
 		val v = adapterProperties.vaultwarden
 		val url = v.baseUrl.trimEnd('/')
@@ -359,7 +306,6 @@ class SandboxE2E(
 		http.delete("$url/api/organizations/${v.organizationId}/users/$memberId", mapOf("Authorization" to "Bearer ${token()}"))
 	}
 
-	/** Sends the signer's project agreement through Documenso, when it's set up. Returns the envelope's ID. */
 	private fun agreementPhase(projectId: UUID, signer: UUID?, gated: Set<Tool>): String? {
 		val client = documenso.ifAvailable
 		if (signer == null || gated.isEmpty()) {
@@ -381,7 +327,6 @@ class SandboxE2E(
 		return a.documensoDocumentId
 	}
 
-	/** The signer signs: by hand in Documenso (waiting up to [SandboxE2EProperties.waitForSignature]), or recorded by the suite. */
 	private fun signPhase(projectId: UUID, signer: UUID, envelope: String?): Boolean {
 		fun signed() = dsl.select(PROJECT_MEMBER.AGREEMENT_STATUS).from(PROJECT_MEMBER)
 			.where(PROJECT_MEMBER.PROJECT_ID.eq(projectId), PROJECT_MEMBER.PERSON_ID.eq(signer), PROJECT_MEMBER.REMOVED_AT.isNull).fetchSingle().value1() == "signed"
@@ -398,7 +343,7 @@ class SandboxE2E(
 			val ok = try { signLocally(base, envelope); true } catch (e: AdapterException) { note("sign locally: ${e.message}"); false }
 			check("DOCUMENSO", "sign: signed in the local Documenso, as its signing page does", ok)
 			if (!ok) return false
-			wait = wait.takeUnless { it.isZero } ?: Duration.ofMinutes(2) // sealing takes a few seconds
+			wait = wait.takeUnless { it.isZero } ?: Duration.ofMinutes(2)
 		} else {
 			if (wait.isZero) return record("not signed by hand (scripts/sandbox-e2e.sh --sign waits for it)")
 			val link = try { documenso.ifAvailable!!.envelope(envelope).signers.firstOrNull()?.signingUrl } catch (e: AdapterException) { null }
@@ -416,10 +361,6 @@ class SandboxE2E(
 		return true
 	}
 
-	/**
-	 * Everyone the run invited to the collection by email accepts; the next run confirms them (shares the organization
-	 * key) and they're members. A local Vaultwarden without mail accepts at once for registered users.
-	 */
 	private fun vaultwardenPhase(
 		team: List<UUID>, names: Map<UUID, String>, confirmedEarlier: Int,
 		relist: (Tool) -> List<org.hack4impact.portal.adapters.ToolAccount>, accountsOf: (Tool, UUID) -> Set<String>,

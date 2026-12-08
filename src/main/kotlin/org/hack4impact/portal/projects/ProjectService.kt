@@ -28,11 +28,6 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
 
-/**
- * Changes to projects (stage 2, from the full portal's build plan step 8). Every change is audited on the project.
- * What the member database requires is enforced here: a project starts only with a partner (its start date defaults to
- * the day it starts), every team member has a role, and partners are picked, never typed in.
- */
 @Component
 class ProjectService(
 	private val dsl: DSLContext,
@@ -44,7 +39,6 @@ class ProjectService(
 ) {
 	private val json = JsonMapper.builder().build()
 
-	/** A resource name as the tool will need it: Slack, GitHub and Google names lose a leading # and are lowercase (registry). */
 	fun normalizeName(tool: String, name: String) =
 		if (tools.find(tool)?.lowercaseNames == true) name.trim().trimStart('#').lowercase() else name.trim()
 
@@ -68,7 +62,6 @@ class ProjectService(
 	@Transactional
 	fun create(chapterId: UUID, input: ProjectInput, viewer: Viewer): ProjectRecord {
 		val name = input.name.trim().ifEmpty { bad("A project needs a name") }
-		// The member database holds 150; its name suffix " (<CHAPTER> <year>)" needs up to 28 more (package 7 review R3).
 		if (name.length > MAX_NAME) bad("A project name has at most $MAX_NAME characters")
 		val slug = (input.slug?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: slugify(name))
 		if (!SLUG.matches(slug)) bad("The short name may only have lowercase letters, digits and dashes")
@@ -85,7 +78,6 @@ class ProjectService(
 			.set(PROJECT.MEMBER_DB_PROJECT_ID, input.pastProjectId).set(PROJECT.MEMBER_DB_LINKED, input.pastProjectId != null)
 			.returning().fetchSingle()
 
-		// The standard resources (PRD), from the chapter's template or else the national one.
 		val code = dsl.select(CHAPTER.CODE).from(CHAPTER).where(CHAPTER.ID.eq(chapterId)).fetchSingle().value1()!!
 		val own = dsl.fetchExists(RESOURCE_TEMPLATE, RESOURCE_TEMPLATE.CHAPTER_ID.eq(chapterId))
 		val templates = dsl.selectFrom(RESOURCE_TEMPLATE)
@@ -106,14 +98,11 @@ class ProjectService(
 	@Transactional
 	fun update(chapterId: UUID, project: ProjectRecord, input: ProjectInput, viewer: Viewer) {
 		val name = input.name.trim().ifEmpty { bad("A project needs a name") }
-		// The member database holds 150; its name suffix " (<CHAPTER> <year>)" needs up to 28 more (package 7 review R3).
 		if (name.length > MAX_NAME) bad("A project name has at most $MAX_NAME characters")
 		checkTerm(chapterId, input.termId)
 		checkDates(input)
-		// Only a newly picked partner is checked: one deleted since it was picked mustn't block unrelated edits (package 5 review R3).
 		if (input.partnerId != project.partnerId) checkPartner(input.partnerId)
 		if (project.status != "draft" && project.partnerId != null && input.partnerId == null) unprocessable("A started project needs its partner")
-		// A past project is linked, changed or unlinked only while the project is a draft: once started it's been written.
 		val linked = if (project.memberDbLinked == true) project.memberDbProjectId else null
 		if (input.pastProjectId != linked) {
 			if (project.status != "draft") unprocessable("The past project can only be changed while the project is a draft")
@@ -128,16 +117,14 @@ class ProjectService(
 			}
 			.where(PROJECT.ID.eq(project.id)).execute()
 		audit(viewer, chapterId, project.id!!, "project.update", "Edited the project details")
-		memberDb.requestProject(project.id!!) // the member database follows (package 7); a draft is skipped until it starts
+		memberDb.requestProject(project.id!!)
 	}
 
 	@Transactional
 	fun setStatus(chapterId: UUID, project: ProjectRecord, to: String, viewer: Viewer) {
 		val from = project.status!!
 		if (to !in TRANSITIONS.getValue(from)) conflict("A $from project can't become $to")
-		// The member database's engagement needs a partner and a start date (wiki: staged-rollout-stage-2).
 		if (to == "active" && project.partnerId == null) unprocessable("Choose the project's partner before starting it")
-		// A first start writes the engagement (package 7): not for a partner deleted since it was picked (package 5 review R3).
 		if (from == "draft" && to == "active" && !dsl.fetchExists(PARTNER, PARTNER.ID.eq(project.partnerId), PARTNER.DELETED_AT.isNull)) {
 			unprocessable("The project's partner was deleted in the member database: pick another before starting it")
 		}
@@ -146,7 +133,7 @@ class ProjectService(
 			.where(PROJECT.ID.eq(project.id)).execute()
 		audit(viewer, chapterId, project.id!!, "project.status", "Changed status from $from to $to")
 		memberDb.requestProject(project.id!!)
-		if (to == "active") agreements.request(project.id!!) // members added while it was a draft get theirs now
+		if (to == "active") agreements.request(project.id!!)
 	}
 
 	@Transactional
@@ -155,7 +142,6 @@ class ProjectService(
 			.join(CHAPTER_MEMBERSHIP).on(CHAPTER_MEMBERSHIP.PERSON_ID.eq(PERSON.ID))
 			.where(PERSON.ID.eq(input.personId), PERSON.DELETED_AT.isNull, CHAPTER_MEMBERSHIP.CHAPTER_ID.eq(chapterId), CHAPTER_MEMBERSHIP.LEFT_ON.isNull)
 			.fetchOne() ?: bad("That person isn't a member of this chapter")
-		// PRD: alumni can be added like any member. Applicants and removed people can't.
 		if (person.value4() !in setOf("active", "alumni", "removal_requested")) bad("Only active members and alumni can join a project")
 		val role = requireRole(input.roleId)
 		if (dsl.fetchExists(PROJECT_MEMBER, PROJECT_MEMBER.PROJECT_ID.eq(project.id), PROJECT_MEMBER.PERSON_ID.eq(input.personId), PROJECT_MEMBER.REMOVED_AT.isNull)) {
@@ -166,7 +152,7 @@ class ProjectService(
 		touch(project)
 		audit(viewer, chapterId, project.id!!, "project.member_add", "Added ${ProjectQueries.name(person.value3(), person.value1()!!, person.value2()!!)}")
 		memberDb.requestProject(project.id!!)
-		agreements.request(project.id!!) // PRD: the project agreement is sent on assignment (a live project only)
+		agreements.request(project.id!!)
 	}
 
 	@Transactional
@@ -201,15 +187,11 @@ class ProjectService(
 			r.id!!
 		} else {
 			val asked = input.tool ?: bad("Choose a tool")
-			// The registry's key from here on, so "Slack" is stored and compared as "slack" (the database takes lowercase only).
 			val described = tools.find(asked)?.takeIf { it.projectResources } ?: bad("The portal can't manage $asked resources")
 			val tool = described.key
-			// Each tool's naming rule comes from the tool registry; no rule: the portal doesn't create that tool's resources.
 			val naming = described.naming ?: bad("The portal can't manage ${described.name} resources")
 			val name = normalizeName(tool, input.name ?: "")
 			if (!naming.pattern.matches(name)) bad("A ${described.name} name needs ${naming.hint}")
-			// A lead names only their own chapter's resources: otherwise any unused name is theirs to take, and a Google
-			// group at any hack4impact.org address would deliver its mail to their team (2026-11-09 review H3). National may.
 			val code = dsl.select(CHAPTER.CODE).from(CHAPTER).where(CHAPTER.ID.eq(chapterId)).fetchSingle().value1()!!.lowercase()
 			if (!viewer.nationalAdmin && !name.lowercase().startsWith("$code-")) bad("A new ${described.name} name starts with \"$code-\" (national can add one that doesn't)")
 			if (existing(chapterId, tool, name) != null) conflict("This chapter already has $name in $tool: attach that one instead")
@@ -233,7 +215,6 @@ class ProjectService(
 			.set(PROJECT_RESOURCE.ACCESS_LEVEL, input.access).set(PROJECT_RESOURCE.REQUIRES_AGREEMENT, input.requiresAgreement)
 			.where(PROJECT_RESOURCE.PROJECT_ID.eq(project.id), PROJECT_RESOURCE.RESOURCE_ID.eq(resourceId)).execute()
 		if (updated == 0) throw ResponseStatusException(HttpStatus.NOT_FOUND, "Not attached to this project")
-		// Left out: the tags stay; an empty list clears them for every project sharing the resource (review L15).
 		input.tags?.let { dsl.update(RESOURCE).set(RESOURCE.TAGS, tags(it).toTypedArray()).where(RESOURCE.ID.eq(resourceId)).execute() }
 		touch(project)
 		audit(viewer, chapterId, project.id!!, "project.resource_update", "Changed who gets ${resourceName(resourceId)}")
@@ -244,11 +225,9 @@ class ProjectService(
 		val name = resourceName(resourceId)
 		val deleted = dsl.deleteFrom(PROJECT_RESOURCE).where(PROJECT_RESOURCE.PROJECT_ID.eq(project.id), PROJECT_RESOURCE.RESOURCE_ID.eq(resourceId)).execute()
 		if (deleted == 0) throw ResponseStatusException(HttpStatus.NOT_FOUND, "Not attached to this project")
-		// A resource that was never created in its tool and nothing else uses is dropped (archived), not left behind.
 		val unused = !dsl.fetchExists(PROJECT_RESOURCE, PROJECT_RESOURCE.RESOURCE_ID.eq(resourceId)) &&
 			!dsl.fetchExists(CHAPTER_RESOURCE, CHAPTER_RESOURCE.RESOURCE_ID.eq(resourceId))
 		val dropped = unused && dsl.update(RESOURCE).set(RESOURCE.ARCHIVED_AT, OffsetDateTime.now()).where(RESOURCE.ID.eq(resourceId), RESOURCE.EXTERNAL_ID.isNull).execute() > 0
-		// Nothing left for national to decide about it, and the queue can't close the task itself (package 5 review R4).
 		if (dropped) queue.resourceDecided(resourceId, viewer)
 		touch(project)
 		audit(viewer, chapterId, project.id!!, "project.resource_detach", "Detached $name")
@@ -284,7 +263,6 @@ class ProjectService(
 		if (!ok) bad("That semester isn't this chapter's school's")
 	}
 
-	/** Every team member has a role: the member database's project_assignments requires one. */
 	private fun requireRole(roleId: UUID?): UUID {
 		val role = roleId ?: bad("Choose the person's project role")
 		checkRole(role)

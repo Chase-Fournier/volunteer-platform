@@ -11,11 +11,6 @@ import org.springframework.scheduling.annotation.EnableScheduling
 @ConfigurationPropertiesScan
 class PortalApplication
 
-/**
- * Scheduled jobs: claim deadlines, nightly housekeeping, the member database's pull and writes, the agreement pass and
- * the nightly sync. Off in the one-shot profiles (`portal.scheduling.enabled=false`, the `one-shot` profile), so a
- * preflight or an import never starts them (package 3 review R5).
- */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnBooleanProperty(name = ["portal.scheduling.enabled"], matchIfMissing = true)
 @EnableScheduling

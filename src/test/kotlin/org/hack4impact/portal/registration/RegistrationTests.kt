@@ -54,7 +54,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Sent emails, kept for the test to read codes and links from. */
 class CapturedMail : MailSender {
 	data class Sent(val to: String, val subject: String, val text: String)
 
@@ -65,7 +64,6 @@ class CapturedMail : MailSender {
 		sent += Sent(to, subject, text)
 	}
 
-	/** Invites and claim links go out after commit, in the background (second review M4): waits a little for them. */
 	fun waitFor(what: String = "the email", done: (List<Sent>) -> Boolean): List<Sent> {
 		val until = System.currentTimeMillis() + 10_000
 		while (!done(sent) && System.currentTimeMillis() < until) Thread.sleep(50)
@@ -79,7 +77,6 @@ class CapturedMail : MailSender {
 @TestConfiguration(proxyBeanMethods = false)
 class RegistrationFakes {
 	companion object {
-		/** Fake GitHub (OAuth and API) and fake Google Directory, one WireMock. */
 		val server = WireMockServer(options().dynamicPort()).apply { start() }
 	}
 
@@ -91,7 +88,6 @@ class RegistrationFakes {
 	fun googleAccounts() = GoogleAccounts(server.baseUrl(), { "ya29.test" })
 }
 
-/** Build plan step 10: registration, approval, claims and roster invites, through the API, with Google and GitHub faked. */
 @Import(TestcontainersConfiguration::class, RegistrationFakes::class)
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -111,7 +107,6 @@ class RegistrationTests(
 			registry.add("portal.github-oauth.client-secret") { "secret" }
 			registry.add("portal.github-oauth.web-url") { RegistrationFakes.server.baseUrl() }
 			registry.add("portal.github-oauth.api-url") { RegistrationFakes.server.baseUrl() }
-			// No background syncs after approvals: one still running when the next test empties the tables deadlocks it.
 			registry.add("portal.sync.on-request") { "false" }
 		}
 	}
@@ -136,14 +131,12 @@ class RegistrationTests(
 
 	private fun me(cookie: Cookie) = mvc.get("/api/apply/me") { cookie(cookie) }
 
-	/** School email → code → session cookie. */
 	private fun verified(email: String): Cookie {
 		json("/api/apply/chapters/umd/code", """{"email":"$email"}""").andExpect { status { isAccepted() } }
 		val code = Regex("\\d{6}").find(mail.last(email).subject)!!.value
 		return json("/api/apply/chapters/umd/verify", """{"email":"$email","code":"$code"}""").andExpect { status { isOk() } }.andReturn().response.getCookie("h4i_applicant")!!
 	}
 
-	/** GitHub sign-in through the fake: start (state) → callback. */
 	private fun linkGitHub(cookie: Cookie, id: Long, login: String) {
 		server.stubFor(post(urlEqualTo("/login/oauth/access_token")).willReturn(aResponse().withHeader("Content-Type", "application/json").withBody("""{"access_token":"gho_$login"}""")))
 		server.stubFor(get(urlEqualTo("/user")).willReturn(aResponse().withHeader("Content-Type", "application/json").withBody("""{"id":$id,"login":"$login"}""")))
@@ -165,7 +158,6 @@ class RegistrationTests(
 		mail.failing = false
 		limiter.reset()
 		server.resetAll()
-		// Google: no address is taken yet; account creation answers with an ID.
 		server.stubFor(get(urlPathMatching("/admin/directory/v1/users/.*")).willReturn(aResponse().withStatus(404).withBody("{}")))
 		server.stubFor(post(urlEqualTo("/admin/directory/v1/users")).willReturn(aResponse().withHeader("Content-Type", "application/json").withBody("""{"id":"g-new"}""")))
 		val school = dsl.insertInto(INSTITUTION).set(INSTITUTION.NAME, "University of Maryland").set(INSTITUTION.EMAIL_DOMAINS, arrayOf("umd.edu"))
@@ -202,12 +194,11 @@ class RegistrationTests(
 
 		val ada = dsl.selectFrom(PERSON).where(PERSON.FIRST_NAME.eq("Ada")).fetchSingle()
 		assertEquals("active", ada.status)
-		assertEquals("ada@umd.hack4impact.org", ada.orgEmail) // first@<chapter>.hack4impact.org (decision 108)
+		assertEquals("ada@umd.hack4impact.org", ada.orgEmail)
 		assertTrue(dsl.fetchExists(CHAPTER_MEMBERSHIP, CHAPTER_MEMBERSHIP.PERSON_ID.eq(ada.id), CHAPTER_MEMBERSHIP.CHAPTER_ID.eq(umd)))
-		// What the member database's school profile needs (Q48), and her record queued for it (wiki: staged-rollout).
 		assertEquals(listOf("Computer Science", "Bachelor's", "spring"), listOf(ada.major, ada.degreeType, ada.graduationSeason))
 		assertEquals(2028.toShort(), ada.graduationYear)
-		assertNotNull(ada.claimedAt) // she confirmed her details: nothing left to claim
+		assertNotNull(ada.claimedAt)
 		assertEquals("pending", dsl.select(org.hack4impact.portal.db.tables.references.MEMBER_DB_WRITE.STATE).from(org.hack4impact.portal.db.tables.references.MEMBER_DB_WRITE)
 			.where(org.hack4impact.portal.db.tables.references.MEMBER_DB_WRITE.PERSON_ID.eq(ada.id)).fetchSingle().value1())
 		assertEquals("777", dsl.select(TOOL_ACCOUNT.EXTERNAL_ID).from(TOOL_ACCOUNT).where(TOOL_ACCOUNT.PERSON_ID.eq(ada.id), TOOL_ACCOUNT.TOOL.eq("github")).fetchSingle().value1())
@@ -216,7 +207,7 @@ class RegistrationTests(
 		assertTrue(created.path("changePasswordAtNextLogin").asBoolean())
 		val welcome = mail.last("ada@personal.test")
 		assertTrue("ada@umd.hack4impact.org" in welcome.text && "Temporary password" in welcome.text)
-		me(cookie).andExpect { status { isUnauthorized() } } // the applicant session ended (PRD)
+		me(cookie).andExpect { status { isUnauthorized() } }
 	}
 
 	@Test
@@ -225,7 +216,7 @@ class RegistrationTests(
 		json("/api/apply/chapters/umd/code", """{"email":"ada@umd.edu"}""").andExpect { status { isAccepted() } }
 		repeat(RegistrationService.CODE_ATTEMPTS) { json("/api/apply/chapters/umd/verify", """{"email":"ada@umd.edu","code":"000000"}""").andExpect { status { isBadRequest() } } }
 		val code = Regex("\\d{6}").find(mail.last("ada@umd.edu").subject)!!.value
-		json("/api/apply/chapters/umd/verify", """{"email":"ada@umd.edu","code":"$code"}""").andExpect { status { isBadRequest() } } // too many wrong ones: ask again
+		json("/api/apply/chapters/umd/verify", """{"email":"ada@umd.edu","code":"$code"}""").andExpect { status { isBadRequest() } }
 		repeat(4) { json("/api/apply/chapters/umd/code", """{"email":"ada@umd.edu"}""").andExpect { status { isAccepted() } } }
 		json("/api/apply/chapters/umd/code", """{"email":"ada@umd.edu"}""").andExpect { status { isTooManyRequests() } }
 	}
@@ -241,10 +232,10 @@ class RegistrationTests(
 	@Test
 	fun `an applicant session reaches only its own registration, and the applicant API needs CSRF`() {
 		val cookie = verified("ada@umd.edu")
-		mvc.get("/api/me") { cookie(cookie) }.andExpect { status { isUnauthorized() } } // not a Google sign-in
+		mvc.get("/api/me") { cookie(cookie) }.andExpect { status { isUnauthorized() } }
 		mvc.get("/api/chapters/umd/members") { cookie(cookie) }.andExpect { status { isUnauthorized() } }
 		mvc.get("/api/apply/me").andExpect { status { isUnauthorized() } }
-		mvc.post("/api/apply/me/submit") { cookie(cookie) }.andExpect { status { isForbidden() } } // no CSRF token
+		mvc.post("/api/apply/me/submit") { cookie(cookie) }.andExpect { status { isForbidden() } }
 		mvc.get("/api/apply/github/callback?code=abc&state=forged") { cookie(cookie) }.andExpect { redirectedUrl("http://localhost:8080/apply?github=failed") }
 	}
 
@@ -257,11 +248,11 @@ class RegistrationTests(
 		json("/api/apply/me", """{"details":{"major":"Computer Science","degreeType":"Bachelor's","graduationSeason":"spring","firstName":"Ada","lastName":"Test","graduationYear":2028},"answers":{"$question":"Back again"}}""", cookie, method = "PUT")
 		json("/api/apply/me/submit", "{}", cookie)
 		val reg = body(mvc.get("/api/chapters/umd/registrations") { with(signedIn("lena@hack4impact.org")) })[0]
-		assertEquals("alumni", reg.path("matchStatus").asString()) // "alumni record found"
+		assertEquals("alumni", reg.path("matchStatus").asString())
 		assertEquals(old.toString(), reg.path("matches")[0].path("personId").asString())
 		json("/api/chapters/umd/registrations/${reg.path("id").asString()}/approve", """{"personId":"${UUID.randomUUID()}"}""", as_ = "lena@hack4impact.org").andExpect { status { isBadRequest() } }
 		json("/api/chapters/umd/registrations/${reg.path("id").asString()}/approve", """{"personId":"$old"}""", as_ = "lena@hack4impact.org").andExpect { status { isOk() } }
-		assertEquals(1, dsl.fetchCount(PERSON, PERSON.FIRST_NAME.eq("Ada"))) // no new person
+		assertEquals(1, dsl.fetchCount(PERSON, PERSON.FIRST_NAME.eq("Ada")))
 		assertEquals("active", dsl.select(PERSON.STATUS).from(PERSON).where(PERSON.ID.eq(old)).fetchSingle().value1())
 	}
 
@@ -280,8 +271,8 @@ class RegistrationTests(
 			status { isConflict() }
 			jsonPath("$.detail") { value(org.hamcrest.Matchers.containsString("already has an H4I account (ada@umd.hack4impact.org)")) }
 		}
-		assertEquals(1, dsl.fetchCount(PERSON, PERSON.FIRST_NAME.eq("Ada"))) // nothing made
-		json(approve, """{"personId":"$account"}""", as_ = "lena@hack4impact.org").andExpect { status { isOk() } } // into the record with the account: fine
+		assertEquals(1, dsl.fetchCount(PERSON, PERSON.FIRST_NAME.eq("Ada")))
+		json(approve, """{"personId":"$account"}""", as_ = "lena@hack4impact.org").andExpect { status { isOk() } }
 		assertEquals(1, dsl.fetchCount(PERSON, PERSON.FIRST_NAME.eq("Ada")))
 	}
 
@@ -321,26 +312,26 @@ class RegistrationTests(
 		mvc.get("/api/national/claims/preview?chapter=umd") { with(signedIn("nora@hack4impact.org")) }.andExpect { jsonPath("$.eligible") { value(1) } }
 		json("/api/national/claims/send", """{"chapter":"umd"}""", as_ = "nora@hack4impact.org").andExpect { jsonPath("$.alreadySent") { value(1) } }
 		mail.waitFor { s -> s.count { it.subject.startsWith("Claim") } >= 2 }
-		assertEquals(setOf("ada@umd.edu", "ada@personal.test"), mail.sent.filter { it.subject.startsWith("Claim") }.map { it.to }.toSet()) // every address on file
+		assertEquals(setOf("ada@umd.edu", "ada@personal.test"), mail.sent.filter { it.subject.startsWith("Claim") }.map { it.to }.toSet())
 		val token = Regex("/claim/([A-Za-z0-9_-]+)").find(mail.last("ada@umd.edu").text)!!.groupValues[1]
 
 		val cookie = json("/api/apply/claim", """{"token":"$token"}""").andExpect {
 			status { isOk() }
 			jsonPath("$.kind") { value("claim") }
-			jsonPath("$.details.firstName") { value("Ada") } // pre-filled
+			jsonPath("$.details.firstName") { value("Ada") }
 		}.andReturn().response.getCookie("h4i_applicant")!!
-		json("/api/apply/claim", """{"token":"$token"}""").andExpect { status { isGone() } } // single use
+		json("/api/apply/claim", """{"token":"$token"}""").andExpect { status { isGone() } }
 		linkGitHub(cookie, 999, "new-login")
 		json("/api/apply/me", """{"details":{"major":"Computer Science","degreeType":"Bachelor's","graduationSeason":"spring","firstName":"Ada","lastName":"Test","stillActive":false,"graduationYear":2024}}""", cookie, method = "PUT")
 		json("/api/apply/me/submit", "{}", cookie).andExpect { status { isOk() } }
 
 		val p = dsl.selectFrom(PERSON).where(PERSON.ID.eq(ada)).fetchSingle()
-		assertEquals("alumni", p.status) // said they've left
+		assertEquals("alumni", p.status)
 		assertNotNull(p.claimedAt)
 		assertEquals("ada@umd.hack4impact.org", p.orgEmail)
 		val reg = dsl.selectFrom(REGISTRATION).fetchSingle()
 		assertEquals("completed", reg.status)
-		assertTrue(reg.githubChanged!!) // a different GitHub account than on record: flagged
+		assertTrue(reg.githubChanged!!)
 		assertEquals("999", dsl.select(TOOL_ACCOUNT.EXTERNAL_ID).from(TOOL_ACCOUNT).where(TOOL_ACCOUNT.PERSON_ID.eq(ada), TOOL_ACCOUNT.TOOL.eq("github")).fetchSingle().value1())
 	}
 
@@ -348,18 +339,18 @@ class RegistrationTests(
 	fun `national sends one person a claim link from the members table, and only the newest link works`() {
 		val ada = person("Ada", "alumni", school = "ada@umd.edu", imported = true)
 		dsl.update(PERSON).set(PERSON.PERSONAL_EMAIL, "ada@personal.test").where(PERSON.ID.eq(ada)).execute()
-		val bo = person("Bo", "active", school = "bo@umd.edu", imported = true) // not sent anything
-		val cy = person("Cy", "active", school = "cy@umd.edu") // joined through the portal
+		val bo = person("Bo", "active", school = "bo@umd.edu", imported = true)
+		val cy = person("Cy", "active", school = "cy@umd.edu")
 		mvc.get("/api/chapters/umd/members") { with(signedIn("nora@hack4impact.org")) }.andExpect {
 			jsonPath("$[?(@.name == 'Ada Test')].claimable") { value(true) }
 			jsonPath("$[?(@.name == 'Cy Test')].claimable") { value(false) }
 			jsonPath("$[?(@.name == 'Ada Test')].claimLinkSentAt") { value(org.hamcrest.Matchers.contains(org.hamcrest.Matchers.nullValue())) }
 		}
 
-		json("/api/national/claims/people/$ada", "{}", as_ = "lena@hack4impact.org").andExpect { status { isForbidden() } } // national only
+		json("/api/national/claims/people/$ada", "{}", as_ = "lena@hack4impact.org").andExpect { status { isForbidden() } }
 		json("/api/national/claims/people/$ada", "{}", as_ = "nora@hack4impact.org").andExpect { status { isOk() }; jsonPath("$.addresses") { value(2) } }
 		mail.waitFor { s -> s.count { it.subject.startsWith("Claim") } >= 2 }
-		assertEquals(setOf("ada@umd.edu", "ada@personal.test"), mail.sent.filter { it.subject.startsWith("Claim") }.map { it.to }.toSet()) // her addresses only
+		assertEquals(setOf("ada@umd.edu", "ada@personal.test"), mail.sent.filter { it.subject.startsWith("Claim") }.map { it.to }.toSet())
 		val first = Regex("/claim/([A-Za-z0-9_-]+)").find(mail.last("ada@umd.edu").text)!!.groupValues[1]
 		mvc.get("/api/chapters/umd/members") { with(signedIn("nora@hack4impact.org")) }.andExpect {
 			jsonPath("$[?(@.name == 'Ada Test')].claimLinkSentAt") { value(org.hamcrest.Matchers.contains(org.hamcrest.Matchers.notNullValue())) }
@@ -368,13 +359,13 @@ class RegistrationTests(
 		mail.sent.clear()
 		json("/api/national/claims/people/$ada", "{}", as_ = "nora@hack4impact.org").andExpect { status { isOk() } }
 		val second = Regex("/claim/([A-Za-z0-9_-]+)").find(mail.last("ada@umd.edu").text)!!.groupValues[1]
-		json("/api/apply/claim", """{"token":"$first"}""").andExpect { status { isGone() } } // the earlier link stopped working
+		json("/api/apply/claim", """{"token":"$first"}""").andExpect { status { isGone() } }
 		json("/api/apply/claim", """{"token":"$second"}""").andExpect { status { isOk() }; jsonPath("$.kind") { value("claim") } }
-		assertEquals(0, mail.sent.count { it.to.startsWith("bo@") }) // nobody else was emailed
+		assertEquals(0, mail.sent.count { it.to.startsWith("bo@") })
 
-		json("/api/national/claims/people/$cy", "{}", as_ = "nora@hack4impact.org").andExpect { status { isConflict() } } // nothing to claim
+		json("/api/national/claims/people/$cy", "{}", as_ = "nora@hack4impact.org").andExpect { status { isConflict() } }
 		dsl.update(PERSON).set(PERSON.CLAIMED_AT, OffsetDateTime.now()).where(PERSON.ID.eq(bo)).execute()
-		json("/api/national/claims/people/$bo", "{}", as_ = "nora@hack4impact.org").andExpect { status { isConflict() } } // already claimed
+		json("/api/national/claims/people/$bo", "{}", as_ = "nora@hack4impact.org").andExpect { status { isConflict() } }
 	}
 
 	@Test
@@ -384,7 +375,7 @@ class RegistrationTests(
 		json("/api/national/claims/send", """{"chapter":"umd"}""", as_ = "nora@hack4impact.org")
 		val token = Regex("/claim/([A-Za-z0-9_-]+)").find(mail.last("ada@umd.edu").text)!!.groupValues[1]
 		json("/api/apply/claim", """{"token":"$token"}""").andExpect { status { isOk() }; jsonPath("$.kind") { value("claim") }; jsonPath("$.chapter.code") { value("umd") } }
-		mvc.get("/api/apply/chapters/umd").andExpect { status { isNotFound() } } // nobody new applies to it
+		mvc.get("/api/apply/chapters/umd").andExpect { status { isNotFound() } }
 	}
 
 	@Test
@@ -412,7 +403,7 @@ class RegistrationTests(
 		json("/api/apply/me/submit", "{}", cookie)
 		val reg = dsl.selectFrom(REGISTRATION).fetchSingle()
 		assertEquals("approved", reg.status)
-		assertNull(reg.decidedBy) // nobody had to approve
+		assertNull(reg.decidedBy)
 		assertEquals("active", dsl.select(PERSON.STATUS).from(PERSON).where(PERSON.FIRST_NAME.eq("Grace")).fetchSingle().value1())
 	}
 
@@ -438,7 +429,7 @@ class RegistrationTests(
 		assertNotNull(emailed())
 		json("/api/apply/roster", """{"token":"$token"}""").andExpect { jsonPath("$.details.lastName") { value("Hopper") } }
 
-		outbox.resubmitIncompletePublications { it.event is RosterInvited } // nothing left: no second email
+		outbox.resubmitIncompletePublications { it.event is RosterInvited }
 		Thread.sleep(300)
 		assertEquals(1, mail.sent.count { it.to == "grace@umd.edu" })
 	}
@@ -455,9 +446,9 @@ class RegistrationTests(
 		json("/api/apply/me", """{"details":{"major":"Computer Science","degreeType":"Bachelor's","graduationSeason":"spring","firstName":"Mal","lastName":"Lory","graduationYear":2027,"personalEmail":"ada@personal.test"},"answers":{"$question":"x"}}""", cookie, method = "PUT")
 		json("/api/apply/me/submit", "{}", cookie)
 		val reg = dsl.selectFrom(REGISTRATION).where(REGISTRATION.SCHOOL_EMAIL.eq("mal@umd.edu")).fetchSingle()
-		assertEquals("submitted", reg.status) // not approved on its own
-		assertEquals("duplicate", reg.matchStatus) // a typed email is weak evidence: the lead decides
-		assertEquals("ada@umd.edu", dsl.select(PERSON.SCHOOL_EMAIL).from(PERSON).where(PERSON.ID.eq(ada)).fetchSingle().value1()) // Ada untouched
+		assertEquals("submitted", reg.status)
+		assertEquals("duplicate", reg.matchStatus)
+		assertEquals("ada@umd.edu", dsl.select(PERSON.SCHOOL_EMAIL).from(PERSON).where(PERSON.ID.eq(ada)).fetchSingle().value1())
 	}
 
 	@Test
@@ -475,7 +466,7 @@ class RegistrationTests(
 
 	@Test
 	fun `a chapter running its own application process turns the portal's off, and roster invites still work`() {
-		val started = verified("ada@umd.edu") // began before the switch
+		val started = verified("ada@umd.edu")
 		linkGitHub(started, 777, "ada-gh")
 		val question = body(mvc.get("/api/apply/chapters/umd")).path("questions")[0].path("id").asString()
 		json("/api/apply/me", """{"details":{"major":"Computer Science","degreeType":"Bachelor's","graduationSeason":"spring","firstName":"Ada","lastName":"Lovelace","graduationYear":2028},"answers":{"$question":"x"}}""", started, method = "PUT")
@@ -499,18 +490,18 @@ class RegistrationTests(
 		val token = Regex("invite=([A-Za-z0-9_-]+)").find(mail.last("grace@umd.edu").text)!!.groupValues[1]
 		val invited = json("/api/apply/roster", """{"token":"$token"}""").andExpect {
 			status { isOk() }
-			jsonPath("$.chapter.questions.length()") { value(0) } // the chapter asked its own questions already
+			jsonPath("$.chapter.questions.length()") { value(0) }
 		}.andReturn().response.getCookie("h4i_applicant")!!
 		linkGitHub(invited, 555, "grace-gh")
 		json("/api/apply/me", """{"details":{"major":"Computer Science","degreeType":"Bachelor's","graduationSeason":"spring","firstName":"Grace","lastName":"Hopper","graduationYear":2027}}""", invited, method = "PUT")
 			.andExpect { jsonPath("$.missing.length()") { value(0) } }
-		assertEquals(1, dsl.fetchCount(CHAPTER_QUESTION)) // kept for if the chapter switches back
+		assertEquals(1, dsl.fetchCount(CHAPTER_QUESTION))
 	}
 
 	@Test
 	fun `only national sets where accounts go, leads set the questions`() {
 		json("/api/chapters/umd/registration-settings", """{"questions":[],"googleDomain":"evil.example","googleOrgUnit":"/"}""", as_ = "lena@hack4impact.org", method = "PUT")
-			.andExpect { jsonPath("$.googleDomain") { value("umd.hack4impact.org") } } // ignored for leads
+			.andExpect { jsonPath("$.googleDomain") { value("umd.hack4impact.org") } }
 		json("/api/chapters/umd/registration-settings", """{"questions":[],"googleDomain":"terps.hack4impact.org","googleOrgUnit":"/UMD/Members"}""", as_ = "nora@hack4impact.org", method = "PUT")
 			.andExpect {
 				jsonPath("$.googleDomain") { value("terps.hack4impact.org") }

@@ -15,21 +15,14 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 
-/**
- * How long a call waits out a tool's rate limit before giving up with [RateLimited]: at most [maxWaits] waits,
- * none longer than [maxWait], [maxTotal] in all. Each wait is what the tool asked for (Retry-After) plus a second.
- */
 data class RateLimitPolicy(val maxWaits: Int, val maxWait: Duration, val maxTotal: Duration) {
 	companion object {
-		/** Fail at once (tests, and anything interactive). */
 		val NONE = RateLimitPolicy(0, Duration.ZERO, Duration.ZERO)
 
-		/** Scans and syncs: Slack's list methods allow about 20 calls a minute, so a large workspace has to wait. */
 		val PATIENT = RateLimitPolicy(maxWaits = 20, maxWait = Duration.ofMinutes(2), maxTotal = Duration.ofMinutes(15))
 	}
 }
 
-/** A JSON over HTTP call that maps failures to [AdapterException]s the same way for every tool. */
 class HttpJson(
 	private val tool: Tool,
 	private val clock: Clock = Clock.systemUTC(),
@@ -42,7 +35,6 @@ class HttpJson(
 ) {
 	private val log = LoggerFactory.getLogger(javaClass)
 
-	/** [raw] holds the body's bytes when it isn't JSON (a PDF download); empty otherwise. */
 	class Response(val status: Int, val headers: HttpHeaders, val body: JsonNode, val raw: ByteArray = ByteArray(0))
 
 	fun get(url: String, headers: Map<String, String> = emptyMap()): Response =
@@ -55,7 +47,6 @@ class HttpJson(
 				.build(),
 		)
 
-	/** POSTs [body] as JSON. */
 	fun postJson(url: String, body: Any, headers: Map<String, String> = emptyMap()): Response =
 		send(
 			request(url, headers + ("Content-Type" to "application/json; charset=utf-8"))
@@ -63,7 +54,6 @@ class HttpJson(
 				.build(),
 		)
 
-	/** PUTs [body] as JSON. */
 	fun putJson(url: String, body: Any, headers: Map<String, String> = emptyMap()): Response =
 		send(
 			request(url, headers + ("Content-Type" to "application/json; charset=utf-8"))
@@ -71,7 +61,6 @@ class HttpJson(
 				.build(),
 		)
 
-	/** PATCHes [body] as JSON. */
 	fun patchJson(url: String, body: Any, headers: Map<String, String> = emptyMap()): Response =
 		send(
 			request(url, headers + ("Content-Type" to "application/json; charset=utf-8"))
@@ -85,7 +74,6 @@ class HttpJson(
 	fun post(url: String, headers: Map<String, String> = emptyMap()): Response =
 		send(request(url, headers).POST(HttpRequest.BodyPublishers.noBody()).build())
 
-	/** POSTs [fields] as multipart/form-data text parts (Documenso takes its JSON payload this way). */
 	fun postMultipart(url: String, fields: Map<String, String>, headers: Map<String, String> = emptyMap()): Response {
 		val boundary = "h4i-" + java.util.UUID.randomUUID()
 		val body = buildString {
@@ -97,7 +85,6 @@ class HttpJson(
 		return send(request(url, headers + ("Content-Type" to "multipart/form-data; boundary=$boundary")).POST(HttpRequest.BodyPublishers.ofString(body)).build())
 	}
 
-	/** GETs a file (e.g. a signed PDF): its bytes. */
 	fun download(url: String, headers: Map<String, String> = emptyMap()): ByteArray =
 		send(request(url, headers).header("Accept", "*/*").GET().build()).raw
 
@@ -105,7 +92,6 @@ class HttpJson(
 		HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(30)).header("Accept", "application/json")
 			.apply { headers.forEach { (k, v) -> header(k, v) } }
 
-	/** Sends [request], waiting out rate limits as [rateLimits] allows. Only the rate-limited page is repeated. */
 	private fun send(request: HttpRequest): Response {
 		var waits = 0
 		var waited = Duration.ZERO
@@ -139,8 +125,6 @@ class HttpJson(
 		when {
 			status == 429 || (status == 403 && isRateLimit(response, body)) -> throw RateLimited(tool, retryAfter(response.headers()))
 			status == 401 -> throw AuthFailed(tool, "$path: HTTP $status")
-			// Usually one resource the portal may not touch: that change fails (and is retried), the rest of the run goes
-			// on. Credentials that are wrong everywhere still fail the run's first read (review M1).
 			status == 403 -> throw Rejected(tool, "$path: HTTP 403, not allowed${errorMessage(body)?.let { " ($it)" } ?: ""}", status)
 			status == 404 -> throw NotFound(tool, path)
 			status >= 500 -> throw Unavailable(tool, "$path: HTTP $status")
@@ -149,13 +133,11 @@ class HttpJson(
 		return Response(status, response.headers(), body, if (binary) response.body() else ByteArray(0))
 	}
 
-	/** The tool's own explanation, when it gives one (Google: error.message; Slack and OAuth: error). */
 	private fun errorMessage(body: JsonNode): String? {
 		val error = body.path("error")
 		return (error.text("message") ?: error.takeIf { it.isString }?.asString() ?: body.text("message"))?.take(200)
 	}
 
-	// GitHub signals exhausted rate limits with 403 and x-ratelimit-remaining: 0; Google with a rateLimitExceeded reason.
 	private fun isRateLimit(response: HttpResponse<*>, body: JsonNode) =
 		response.headers().firstValue("x-ratelimit-remaining").orElse(null) == "0" ||
 			response.headers().firstValue("retry-after").isPresent ||
@@ -176,5 +158,4 @@ class HttpJson(
 	}
 }
 
-/** A string field, or null when missing or JSON null. */
 internal fun JsonNode.text(field: String): String? = path(field).takeUnless { it.isMissingNode || it.isNull }?.asString()

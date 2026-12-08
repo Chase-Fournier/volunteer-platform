@@ -23,10 +23,6 @@ import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ResponseStatusException
 import java.util.UUID
 
-/**
- * The applicant API (PRD: what an applicant session can reach): verify a school email, open a claim or roster link,
- * link GitHub, save and submit their own registration, and check its status. No member, project or chapter data.
- */
 @RestController
 @RequestMapping("/api/apply")
 class ApplyController(
@@ -88,7 +84,6 @@ class ApplyController(
 		return registrations.view(applicant.registrationId, github.configured)
 	}
 
-	/** Leaves for GitHub; it comes back to [callback] with the state checked against this session. */
 	@GetMapping("/github/start")
 	fun githubStart(@AuthenticationPrincipal applicant: Applicant, response: HttpServletResponse) {
 		if (!github.configured) throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "GitHub sign-in isn't set up yet")
@@ -120,7 +115,6 @@ class ApplyController(
 	}
 }
 
-/** Lead side: approvals, chapter questions, roster invites (PRD: chapter lead approves registrations). */
 @RestController
 @RequestMapping("/api/chapters/{code}")
 class RegistrationController(
@@ -170,7 +164,6 @@ class RegistrationController(
 	}
 }
 
-/** National: claim links for imported members (PRD: existing members at launch). */
 @RestController
 @RequestMapping("/api/national/claims")
 class ClaimController(private val viewers: Viewers, private val registrations: RegistrationService) {
@@ -189,7 +182,6 @@ class ClaimController(private val viewers: Viewers, private val registrations: R
 		return registrations.claimPreview(input.chapter)
 	}
 
-	/** One person's claim link, sent again or for the first time; any earlier link of theirs stops working. */
 	@PostMapping("/people/{personId}")
 	fun sendOne(@AuthenticationPrincipal user: OidcUser, @PathVariable personId: java.util.UUID): ClaimSent {
 		val viewer = national(user)

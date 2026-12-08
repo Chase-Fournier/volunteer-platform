@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# Writes a .env file from one Vaultwarden item (wiki decision 30): each custom field on the item
-# becomes NAME="value". Secrets live only in the vault and in this gitignored, owner-only file.
-#
-# Needs the Bitwarden CLI (`bw`) pointed at vault.hack4impact.org, logged in and unlocked, and jq:
-#   bw config server https://vault.hack4impact.org && bw login && export BW_SESSION="$(bw unlock --raw)"
-# Usage: deploy/fetch-secrets.sh "<vault item name>" <output file>
 set -euo pipefail
 
 item="${1:?usage: fetch-secrets.sh \"<vault item name>\" <output file>}"

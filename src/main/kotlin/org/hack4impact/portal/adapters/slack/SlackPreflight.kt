@@ -9,11 +9,6 @@ import org.hack4impact.portal.resolver.Tool
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty
 import org.springframework.stereotype.Component
 
-/**
- * Preflight for Slack (stage 2, package 8's plan): the bot token's scopes, from `auth.test`'s `x-oauth-scopes` header,
- * without trying a write. Reading needs channels:read, groups:read, users:read and users:read.email; changing (with the
- * write switch) channels:manage and groups:write as well.
- */
 @Component
 @ConditionalOnBooleanProperty("portal.adapters.slack.enabled")
 class SlackPreflight(private val adapters: AdapterProperties, private val http: HttpJson = HttpJson(Tool.SLACK)) : ToolPreflight {

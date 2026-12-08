@@ -13,10 +13,6 @@ import org.springframework.test.context.ActiveProfiles
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/**
- * The one-shot profile every one-shot command joins (package 3 review R5): no scheduled jobs, no outbox replay, no sync
- * recovery or listeners, so a preflight against a deployment's database changes nothing there.
- */
 @Import(TestcontainersConfiguration::class)
 @SpringBootTest
 @ActiveProfiles("one-shot")
@@ -38,9 +34,8 @@ class OneShotProfileTests(
 		val run = dsl.insertInto(SYNC_RUN).set(SYNC_RUN.TOOL, "slack").set(SYNC_RUN.MODE, "apply").set(SYNC_RUN.TRIGGER, "manual").set(SYNC_RUN.STATUS, "running")
 			.returning(SYNC_RUN.ID).fetchSingle().id
 		recovery.onStartup()
-		assertEquals("running", dsl.select(SYNC_RUN.STATUS).from(SYNC_RUN).where(SYNC_RUN.ID.eq(run)).fetchSingle().value1()) // left for the live app
+		assertEquals("running", dsl.select(SYNC_RUN.STATUS).from(SYNC_RUN).where(SYNC_RUN.ID.eq(run)).fetchSingle().value1())
 
-		// No tool settings written either (package 8 review R2): the running app adds them.
 		val setting = org.hack4impact.portal.db.tables.references.TOOL_SETTING
 		dsl.deleteFrom(setting).execute()
 		bootstrap.afterSingletonsInstantiated()

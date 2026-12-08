@@ -8,22 +8,16 @@ import net.jqwik.api.Property
 import net.jqwik.api.Provide
 import java.util.UUID
 
-/**
- * The PRD's invariants (wiki: testing, property invariants) checked over random worlds, plus the
- * resolver's own guarantees. Each property runs 1,000 generated worlds by default.
- */
 class ResolverProperties {
 
 	@Provide
 	fun worlds(): Arbitrary<World> = Combinators.combine(
 		Arbitraries.longs(),
-		Arbitraries.integers().between(0, 10), // people
-		Arbitraries.integers().between(0, 5), // projects
-		Arbitraries.integers().between(0, 10), // resources
-		Arbitraries.integers().between(0, 4), // rules
+		Arbitraries.integers().between(0, 10),
+		Arbitraries.integers().between(0, 5),
+		Arbitraries.integers().between(0, 10),
+		Arbitraries.integers().between(0, 4),
 	).`as` { seed, people, projects, resources, rules -> Worlds(seed).build(people, projects, resources, rules) }
-
-	// PRD invariants -----------------------------------------------------------------------------
 
 	@Property
 	fun `running a sync twice changes nothing`(@ForAll("worlds") world: World, @ForAll seed: Long): Boolean {
@@ -66,13 +60,10 @@ class ResolverProperties {
 		val plan = Planner.plan(desired, actual, previous)
 		return desired.grants.all { it.reasons.isNotEmpty() } &&
 			plan.removals.all { it.previousReasons.isNotEmpty() && previous[it.personId to it.resourceId] == it.previousReasons } &&
-			// Drift: access the portal never granted, or a level above what it wants that it didn't give (review H3).
 			plan.drift.all { d ->
 				previous[d.personId to d.resourceId].isNullOrEmpty() || desired.grants.any { it.personId == d.personId && it.resourceId == d.resourceId && it.access < d.access }
 			}
 	}
-
-	// The resolver's own guarantees ---------------------------------------------------------------
 
 	@Property
 	fun `every reason given is actually true`(@ForAll("worlds") world: World): Boolean {
@@ -100,10 +91,8 @@ class ResolverProperties {
 		Resolver.resolve(world).grants.all { g ->
 			g.reasons.all { reason ->
 				when (reason) {
-					// From a project: that project's agreement, if its link to the resource requires one.
 					is Reason.ProjectMember -> world.attached(reason.projectId, g.resourceId)?.requiresAgreement != true ||
 						world.liveMember(reason.projectId, g.personId)?.agreementSigned == true
-					// From anywhere else: every live project that gates the resource.
 					else -> world.projectResources
 						.filter { it.resourceId == g.resourceId && it.requiresAgreement && world.isLive(it.projectId) }
 						.all { world.liveMember(it.projectId, g.personId)?.agreementSigned == true }
@@ -124,8 +113,6 @@ class ResolverProperties {
 	fun `people pending removal keep at least what they'd have as active members`(@ForAll("worlds") world: World): Boolean {
 		val flagged = world.people.filter { it.status == PersonStatus.REMOVAL_REQUESTED }.map { it.id }.toSet()
 		val asActive = world.copy(people = world.people.map { if (it.id in flagged) it.copy(status = PersonStatus.ACTIVE) else it })
-		// "At least": same resources, equal or stronger access. A rule can target pending removal specifically
-		// with stronger access than active members get, so exact equality would be wrong.
 		val pending = Resolver.resolve(world).grants.filter { it.personId in flagged }.associate { (it.personId to it.resourceId) to it.access }
 		return Resolver.resolve(asActive).grants.filter { it.personId in flagged }.all { g ->
 			pending[g.personId to g.resourceId]?.let { it >= g.access } == true
@@ -144,7 +131,6 @@ class ResolverProperties {
 	}
 }
 
-/** Statuses that get an active member's access: pending removal keeps it until national confirms. */
 private val ACTIVE_LIKE = setOf(PersonStatus.ACTIVE, PersonStatus.REMOVAL_REQUESTED)
 
 private fun Person.matches(who: Who) = status in who.statuses || (status == PersonStatus.REMOVAL_REQUESTED && PersonStatus.ACTIVE in who.statuses)
@@ -157,7 +143,6 @@ private fun World.liveMember(projectId: UUID, personId: UUID) =
 private fun World.attached(projectId: UUID, resourceId: UUID) =
 	projectResources.firstOrNull { it.projectId == projectId && it.resourceId == resourceId }
 
-/** What the tools look like after the sync engine carries out this plan. */
 fun Plan.applyTo(actual: Collection<Membership>): List<Membership> {
 	val state = actual.associateBy { it.personId to it.resourceId }.toMutableMap()
 	removals.forEach { state.remove(it.personId to it.resourceId) }

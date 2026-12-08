@@ -6,7 +6,6 @@ import org.springframework.web.bind.annotation.RestController
 
 data class StatusResponse(val service: String, val version: String)
 
-/** Hello-world endpoint used to confirm a deploy reached staging (build plan step 1). */
 @RestController
 class StatusController(
 	@Value("\${spring.application.name}") private val service: String,

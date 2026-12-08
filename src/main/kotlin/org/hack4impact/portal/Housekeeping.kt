@@ -5,11 +5,6 @@ import org.slf4j.LoggerFactory
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 
-/**
- * Nightly clean-up of rows that are only useful for a while (code review L11): old dry-run plans and sync notes,
- * finished outbox events, and spent email codes and applicant sessions. Applied changes, sync records and the audit
- * log are kept.
- */
 @Component
 class Housekeeping(private val dsl: DSLContext) {
 	private val log = LoggerFactory.getLogger(javaClass)
@@ -21,7 +16,6 @@ class Housekeeping(private val dsl: DSLContext) {
 	}
 
 	fun clean(): Map<String, Int> = linkedMapOf(
-		// Dry runs' plans and every run's notes (drift, unknown accounts, missing resources) after 30 days.
 		"syncNotes" to dsl.execute(
 			"""
 			DELETE FROM portal.sync_change c USING portal.sync_run r

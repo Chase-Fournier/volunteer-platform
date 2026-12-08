@@ -61,11 +61,11 @@ class MemberDbImporterTests(
 		assertEquals(1, report.counts("person").skipped)
 		assertNull(person(7))
 		assertEquals("active", person(1)!!.status)
-		assertEquals("alumni", person(2)!!.status) // type alumni
-		assertEquals("alumni", person(3)!!.status) // inactive
-		assertEquals("alumni", person(4)!!.status) // hiatus
-		assertEquals("removed", person(5)!!.status) // suspended
-		assertEquals("alumni", person(6)!!.status) // community, until Q17 is decided
+		assertEquals("alumni", person(2)!!.status)
+		assertEquals("alumni", person(3)!!.status)
+		assertEquals("alumni", person(4)!!.status)
+		assertEquals("removed", person(5)!!.status)
+		assertEquals("alumni", person(6)!!.status)
 		assertEquals("community", person(6)!!.kind)
 		assertEquals("inactive/student", person(3)!!.sourceStatus)
 	}
@@ -99,7 +99,6 @@ class MemberDbImporterTests(
 
 		assertEquals(setOf("umd", "gt"), dsl.select(CHAPTER.CODE).from(CHAPTER).fetchSet(CHAPTER.CODE))
 		assertTrue(report.issues.any { "bad code!" in it.message })
-		// UMD: Ada, Alan, Grace, Lee. GT: Hal, Sam, Cora and both Danas. Otto's chapter was deleted; Nia has none.
 		assertEquals(9, dsl.fetchCount(CHAPTER_MEMBERSHIP))
 	}
 
@@ -109,8 +108,8 @@ class MemberDbImporterTests(
 
 		val accounts = dsl.selectFrom(TOOL_ACCOUNT).fetch()
 		val github = accounts.filter { it.tool == "github" }
-		assertEquals(setOf("1234567", "7654321"), github.mapNotNull { it.externalId }.toSet()) // two accounts, both kept
-		assertEquals(setOf("alan-dev", "grace-gh"), github.mapNotNull { it.externalLogin }.toSet()) // URLs reduced to usernames
+		assertEquals(setOf("1234567", "7654321"), github.mapNotNull { it.externalId }.toSet())
+		assertEquals(setOf("alan-dev", "grace-gh"), github.mapNotNull { it.externalLogin }.toSet())
 		assertEquals("cora@hack4impact.org", accounts.single { it.tool == "google" }.externalLogin)
 		assertEquals(1, accounts.count { it.externalId == "U0ADA" })
 		val ada = person(1)!!.id
@@ -125,7 +124,7 @@ class MemberDbImporterTests(
 	fun `imports partners and project roles to pick from, but not projects or their teams`() {
 		val report = runImport()
 
-		assertEquals(setOf("RISE DC", "Food Bank"), dsl.select(PARTNER.NAME).from(PARTNER).fetchSet(PARTNER.NAME)) // Gone Partner was deleted
+		assertEquals(setOf("RISE DC", "Food Bank"), dsl.select(PARTNER.NAME).from(PARTNER).fetchSet(PARTNER.NAME))
 		assertEquals(1, report.counts("partner").skipped)
 		val roles = dsl.selectFrom(PROJECT_ROLE).fetch().associate { it.name!! to it.isLead!! }
 		assertEquals(mapOf("Engineer" to false, "Tech Lead" to true), roles)
@@ -162,22 +161,22 @@ class MemberDbImporterTests(
 		val deleted = deletedAt()
 		assertEquals(OffsetDateTime.parse("2026-11-01T12:00:00Z").toInstant(), deleted?.toInstant())
 		import()
-		assertEquals(deleted, deletedAt()) // already deleted: left as it is
+		assertEquals(deleted, deletedAt())
 
 		memberDb.sql("UPDATE partners SET deleted_at = NULL WHERE id = ?").param(rise).update()
 		import()
-		assertNull(deletedAt()) // the deletion wasn't an edit in the portal, so the import may undo it
+		assertNull(deletedAt())
 	}
 
 	@Test
 	fun `a partner whose name differs only in case from one already here is skipped and reported`() {
-		dsl.insertInto(PARTNER).set(PARTNER.NAME, "Rise dc").execute() // added by national before the import, no source_id
+		dsl.insertInto(PARTNER).set(PARTNER.NAME, "Rise dc").execute()
 
 		val report = runImport()
 
 		with(report.counts("partner")) {
-			assertEquals(1, inserted) // Food Bank
-			assertEquals(2, skipped) // RISE DC refused, Gone Partner deleted
+			assertEquals(1, inserted)
+			assertEquals(2, skipped)
 		}
 		assertTrue(report.issues.any { it.entity == "partner" && it.sourceId == "40000000-0000-0000-0000-000000000001" && "rejected by the portal schema" in it.message })
 		assertEquals(listOf("Rise dc"), dsl.select(PARTNER.NAME).from(PARTNER).where(org.jooq.impl.DSL.lower(PARTNER.NAME).eq("rise dc")).fetch(PARTNER.NAME))

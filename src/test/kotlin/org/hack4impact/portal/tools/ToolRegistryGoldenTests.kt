@@ -8,11 +8,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/**
- * Pins what the registry says about each essential tool. Ported from the full portal with stage 2's changes
- * (wiki: staged-rollout-stage-2, tool model): Notion has no project resources, and two new flags say which tools
- * people have accounts in and which the sync manages.
- */
 class ToolRegistryGoldenTests {
 	private val registry = ToolRegistry(StaticListableBeanFactory().getBeanProvider(ToolDescriptor::class.java))
 
@@ -39,9 +34,9 @@ class ToolRegistryGoldenTests {
 
 	@Test
 	fun `accounts, syncing and project resources`() {
-		assertEquals(listOf("slack", "google", "github", "notion", "vaultwarden"), registry.accountTools.map { it.key }) // /api/tools
-		assertEquals(listOf("slack", "google", "github", "vaultwarden"), registry.syncTools.map { it.key }) // tool_setting rows, /api/national/tools
-		assertEquals(listOf("slack", "google", "github", "vaultwarden"), registry.resourceTools.map { it.key }) // Notion pages are stage 4
+		assertEquals(listOf("slack", "google", "github", "notion", "vaultwarden"), registry.accountTools.map { it.key })
+		assertEquals(listOf("slack", "google", "github", "vaultwarden"), registry.syncTools.map { it.key })
+		assertEquals(listOf("slack", "google", "github", "vaultwarden"), registry.resourceTools.map { it.key })
 	}
 
 	@Test

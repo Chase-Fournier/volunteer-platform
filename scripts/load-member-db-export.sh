@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# Loads a CSV saved from scripts/member-db-export.sql into a throwaway local Postgres (container
-# h4i-memberdb-export, port 5434) shaped like the member DB, so the importer can read it:
-#
-#   scripts/load-member-db-export.sh ~/Downloads/member-db-export.csv
-#   MEMBER_DB_URL=jdbc:postgresql://localhost:5434/memberdb MEMBER_DB_USERNAME=memberdb MEMBER_DB_PASSWORD=memberdb \
-#     ./gradlew bootRun --args='--spring.profiles.active=import'
-#   docker rm -f h4i-memberdb-export   # afterwards: it holds personal data
 set -euo pipefail
 
 csv="${1:?usage: load-member-db-export.sh <export.csv>}"
@@ -18,10 +11,8 @@ psql() { docker exec -i "$name" psql -q -v ON_ERROR_STOP=1 -U memberdb "$@"; }
 docker rm -f "$name" >/dev/null 2>&1 || true
 docker run -d --name "$name" -e POSTGRES_USER=memberdb -e POSTGRES_PASSWORD=memberdb -e POSTGRES_DB=memberdb \
 	-p 127.0.0.1:5434:5432 postgres:17 >/dev/null
-# Wait for the real server (it listens on TCP only after initialization finishes).
 until docker exec "$name" psql -h 127.0.0.1 -U memberdb -c 'SELECT 1' >/dev/null 2>&1; do sleep 1; done
 
-# Same columns and types as the member DB, without constraints: the importer reports bad rows itself.
 sed -n '/^CREATE TABLE/,/^);/p' "$root/src/test/resources/memberdb/schema.sql" | sed 's/ NOT NULL//' | psql
 psql -c 'CREATE TABLE export_raw (t text, j json)'
 psql -c '\copy export_raw FROM STDIN WITH (FORMAT csv, HEADER true)' < "$csv"

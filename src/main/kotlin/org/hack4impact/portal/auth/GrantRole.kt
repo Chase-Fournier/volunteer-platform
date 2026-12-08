@@ -27,20 +27,13 @@ import kotlin.system.exitProcess
 data class GrantProperties(
 	val enabled: Boolean = false,
 	val email: String = "",
-	/** lead, co_lead, viewer, or national_admin. */
 	val role: String = "",
-	/** Chapter code, e.g. umd. Not needed for national_admin. */
 	val chapter: String = "",
 	val title: String = "",
-	/** Only used to create the person when nobody in the portal has this email yet. */
 	val firstName: String = "",
 	val lastName: String = "",
 )
 
-/**
- * Gives someone a chapter role or national admin, until there's a screen for it (wiki decision 41: leads are
- * entered by hand). Finds the person by their @hack4impact.org address, or creates them if names are given.
- */
 @Component
 class GrantRole(private val dsl: DSLContext, private val transactions: TransactionTemplate, private val memberDb: org.hack4impact.portal.memberdb.MemberDbWrites) {
 
@@ -57,17 +50,16 @@ class GrantRole(private val dsl: DSLContext, private val transactions: Transacti
 		} else {
 			val chapterId = dsl.select(CHAPTER.ID).from(CHAPTER).where(CHAPTER.CODE.eq(p.chapter.trim().lowercase()), CHAPTER.DELETED_AT.isNull)
 				.fetchOne(CHAPTER.ID) ?: error("No chapter with code '${p.chapter}' (set --portal.grant.chapter)")
-			// One role per person per chapter: end any other active role there first.
 			dsl.update(CHAPTER_ROLE).set(CHAPTER_ROLE.ENDS_AT, now)
 				.where(CHAPTER_ROLE.PERSON_ID.eq(personId), CHAPTER_ROLE.CHAPTER_ID.eq(chapterId), CHAPTER_ROLE.ENDS_AT.isNull, CHAPTER_ROLE.ROLE.ne(p.role))
-				.returningResult(CHAPTER_ROLE.ID).fetch().forEach { memberDb.requestLeadership(it.value1()!!) } // ended in the member database too
+				.returningResult(CHAPTER_ROLE.ID).fetch().forEach { memberDb.requestLeadership(it.value1()!!) }
 			val exists = dsl.fetchExists(CHAPTER_ROLE, CHAPTER_ROLE.PERSON_ID.eq(personId).and(CHAPTER_ROLE.CHAPTER_ID.eq(chapterId)).and(CHAPTER_ROLE.ROLE.eq(p.role)).and(CHAPTER_ROLE.ENDS_AT.isNull))
 			if (!exists) {
 				dsl.insertInto(CHAPTER_ROLE)
 					.set(CHAPTER_ROLE.PERSON_ID, personId).set(CHAPTER_ROLE.CHAPTER_ID, chapterId).set(CHAPTER_ROLE.ROLE, p.role)
 					.set(CHAPTER_ROLE.TITLE, p.title.ifBlank { null })
 					.returningResult(CHAPTER_ROLE.ID).fetchSingle().value1()!!
-					.let { memberDb.requestLeadership(it) } // a lead or co-lead goes to the member database (decision 171); a viewer is skipped
+					.let { memberDb.requestLeadership(it) }
 			}
 			dsl.insertInto(CHAPTER_MEMBERSHIP).set(CHAPTER_MEMBERSHIP.PERSON_ID, personId).set(CHAPTER_MEMBERSHIP.CHAPTER_ID, chapterId).onConflictDoNothing().execute()
 			audit(personId, chapterId, "chapter_role.grant", mapOf("email" to email, "role" to p.role))
@@ -103,7 +95,6 @@ class GrantRole(private val dsl: DSLContext, private val transactions: Transacti
 	}
 }
 
-/** `./gradlew bootRun --args='--spring.profiles.active=grant --portal.grant.email=… --portal.grant.chapter=umd --portal.grant.role=lead'` */
 @Component
 @ConditionalOnBooleanProperty("portal.grant.enabled")
 class GrantRoleRunner(

@@ -28,7 +28,6 @@ class HttpJsonTests {
 
 	private fun http(policy: RateLimitPolicy) = HttpJson(Tool.SLACK, rateLimits = policy, sleep = { slept += it })
 
-	/** Rate limited [times] times (Retry-After: 30), then answers. */
 	private fun limitedThenOk(times: Int) {
 		for (i in 0 until times) {
 			server.stubFor(
@@ -59,7 +58,7 @@ class HttpJsonTests {
 
 		reset(); limitedThenOk(1)
 		assertFailsWith<RateLimited> { http(RateLimitPolicy(maxWaits = 5, maxWait = Duration.ofSeconds(10), maxTotal = Duration.ofMinutes(5))).get("${server.baseUrl()}/users.list") }
-		assertEquals(0, slept.size) // asked to wait longer than allowed
+		assertEquals(0, slept.size)
 
 		reset(); limitedThenOk(1)
 		assertFailsWith<RateLimited> { http(RateLimitPolicy.NONE).get("${server.baseUrl()}/users.list") }

@@ -5,7 +5,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
-/** Shapes seen in the real member DB on 2026-10-09 (wiki: member database, check results). */
 class GitHubValueTests {
 
 	private fun username(raw: String): String {

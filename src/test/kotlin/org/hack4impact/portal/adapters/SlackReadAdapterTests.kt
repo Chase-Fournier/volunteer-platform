@@ -25,7 +25,6 @@ class SlackReadAdapterTests : WireMockContract() {
 	)
 
 	override fun stub(sandbox: Sandbox): SlackReadAdapter {
-		// A bot and Slackbot are in every workspace; the adapter leaves them out.
 		val users = sandbox.accounts.map {
 			"""{"id":"${it.externalId}","name":${str(it.login)},"deleted":${it.state == AccountState.SUSPENDED},"is_bot":false,"profile":{"email":${str(it.email)},"real_name":${str(it.name)}}}"""
 		} + """{"id":"B01","name":"portal","deleted":false,"is_bot":true,"profile":{}}""" + """{"id":"USLACKBOT","name":"slackbot","deleted":false,"is_bot":false,"profile":{}}"""
@@ -35,13 +34,11 @@ class SlackReadAdapterTests : WireMockContract() {
 		for ((channel, members) in sandbox.resources) {
 			paged("/conversations.members?channel=${channel.externalId}", "members", members.map { "\"${it.accountId}\"" })
 		}
-		// Slack answers an unknown channel with HTTP 200 and ok=false.
 		server.stubFor(authed(com.github.tomakehurst.wiremock.client.WireMock.get(urlPathEqualTo("/conversations.members"))).atPriority(10)
 			.willReturn(aResponse().withBody("""{"ok":false,"error":"channel_not_found"}""")))
 		return SlackReadAdapter(server.baseUrl(), { token }, pageSize = 2)
 	}
 
-	/** Pages of two, linked with Slack's next_cursor. */
 	private fun paged(path: String, field: String, items: List<String>) {
 		val first = path + (if ('?' in path) "&" else "?") + "limit=2"
 		val pages = pagesOf(items)

@@ -5,7 +5,6 @@ import org.springframework.beans.factory.support.StaticListableBeanFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** The tools people have accounts in, as `/api/tools` lists them. */
 class ToolControllerTests {
 	private val registry = ToolRegistry(StaticListableBeanFactory().getBeanProvider(ToolDescriptor::class.java))
 

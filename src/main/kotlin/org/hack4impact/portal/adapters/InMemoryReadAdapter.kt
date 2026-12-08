@@ -3,11 +3,6 @@ package org.hack4impact.portal.adapters
 import org.hack4impact.portal.resolver.Access
 import org.hack4impact.portal.resolver.Tool
 
-/**
- * A tool held in memory, for local development and tests: same contract as the real adapters, reads and writes,
- * including failures. Set [failure] to make every call throw it, or [failWrites] to fail only writes.
- * [writes] logs every write, e.g. `grant C1 U1 WRITE`.
- */
 class InMemoryReadAdapter(
 	override val tool: Tool,
 	var accounts: List<ToolAccount> = emptyList(),
@@ -15,7 +10,6 @@ class InMemoryReadAdapter(
 	var failure: AdapterException? = null,
 ) : ReadAdapter, WriteAdapter {
 	var failWrites: AdapterException? = null
-	/** Called on every read of the tool's accounts (tests check what the caller's state is then). */
 	var onRead: (() -> Unit)? = null
 	val writes = mutableListOf<String>()
 
@@ -36,7 +30,6 @@ class InMemoryReadAdapter(
 
 	override fun grant(resourceId: String, account: AccountRef, access: Access): GrantResult = writing {
 		val key = resources.keys.firstOrNull { it.externalId == resourceId } ?: throw NotFound(tool, resourceId)
-		// Without an account ID the fake behaves like an invitation: the person has to accept first.
 		val id = account.id ?: return@writing GrantResult.INVITED.also { writes += "invite $resourceId ${account.login ?: account.email}" }
 		resources = resources + (key to (resources.getValue(key).filter { it.accountId != id } + ResourceMember(id, access)))
 		writes += "grant $resourceId $id $access"

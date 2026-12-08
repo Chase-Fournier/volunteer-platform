@@ -11,12 +11,6 @@ import org.hack4impact.portal.resolver.Tool
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty
 import org.springframework.stereotype.Component
 
-/**
- * Preflight for Vaultwarden (stage 2, package 8's plan): the service admin's API key logs in and the account is a
- * confirmed owner or admin of the organization (needed to list members and manage collections), and its master
- * password unlocks the organization key (needed to name collections and confirm members), and the server is a version
- * the adapters were checked against. Nothing is changed.
- */
 @Component
 @ConditionalOnBooleanProperty("portal.adapters.vaultwarden.enabled")
 class VaultwardenPreflight(private val adapters: AdapterProperties) : ToolPreflight {
@@ -30,10 +24,6 @@ class VaultwardenPreflight(private val adapters: AdapterProperties) : ToolPrefli
 		return listOf(version(url, http), role(v, url, token, http), organizationKey(v, url, token, http))
 	}
 
-	/**
-	 * Checked live on 2026-11-01: 1.37.4 works end to end; 1.34.3 silently drops the collection access sent with an
-	 * invite or a collection update, so members never reach their collection. Versions in between weren't tried.
-	 */
 	private fun version(url: String, http: HttpJson): Check {
 		val name = "Vaultwarden version"
 		val version = http.get("$url/api/version").body.asString()

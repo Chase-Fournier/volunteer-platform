@@ -12,7 +12,6 @@ import org.jooq.DSLContext
 import org.springframework.stereotype.Component
 import java.util.UUID
 
-/** Read-only chapter queries. Every caller checks the viewer's role first; nothing here filters by viewer. */
 @Component
 class ChapterQueries(private val dsl: DSLContext) {
 
@@ -77,7 +76,6 @@ class ChapterQueries(private val dsl: DSLContext) {
 				chapterRole = roles[id]?.value2(),
 				title = roles[id]?.value3(),
 				accounts = accounts[id].orEmpty().sortedBy { it.tool },
-				// Someone who joined through the portal has confirmed their details too; only imported records wait for a claim.
 				claimed = p.get(PERSON.CLAIMED_AT) != null || p.get(PERSON.SOURCE_ID) == null,
 				claimable = p.get(PERSON.SOURCE_ID) != null && p.get(PERSON.CLAIMED_AT) == null && p.get(PERSON.STATUS) != "removed" &&
 					listOfNotNull(p.get(PERSON.ORG_EMAIL), p.get(PERSON.SCHOOL_EMAIL), p.get(PERSON.PERSONAL_EMAIL)).any { it.isNotBlank() },

@@ -7,7 +7,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
-/** The fake's writes keep [WriteAdapter]'s promises, since the sync's tests (stage 2 packages 4–9) run on it. */
 class InMemoryWriteAdapterTests {
 	private fun tool() = InMemoryReadAdapter(Tool.SLACK, resources = mapOf(ToolResource("C1", "umd-rise-dc") to emptyList()))
 

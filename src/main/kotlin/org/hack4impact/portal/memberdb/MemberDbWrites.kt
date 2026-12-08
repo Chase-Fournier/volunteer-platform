@@ -9,12 +9,6 @@ import org.springframework.stereotype.Component
 import java.time.OffsetDateTime
 import java.util.UUID
 
-/**
- * Asks for records to be written to the member database (wiki: staged-rollout; stage 2 adds projects and chapter leads).
- * Called inside the change's own transaction, so the request commits with it or not at all; [MemberDbWriter] and
- * [MemberDbProjectWriter] do the writing, with retries. Asking again for something already waiting or written just puts
- * it back in line, with a fresh count.
- */
 @Component
 class MemberDbWrites(private val dsl: DSLContext) {
 	fun request(person: UUID) {
@@ -26,7 +20,6 @@ class MemberDbWrites(private val dsl: DSLContext) {
 			.execute()
 	}
 
-	/** A project's projects row, engagement and team (stage 2): after any change to the project or its team. */
 	fun requestProject(project: UUID) {
 		val now = OffsetDateTime.now()
 		dsl.insertInto(MEMBER_DB_PROJECT_WRITE).set(MEMBER_DB_PROJECT_WRITE.PROJECT_ID, project).set(MEMBER_DB_PROJECT_WRITE.REQUESTED_AT, now)
@@ -36,7 +29,6 @@ class MemberDbWrites(private val dsl: DSLContext) {
 			.execute()
 	}
 
-	/** A chapter lead's or co-lead's leadership assignment (decision 171): when the role is given or ended. Viewers aren't written. */
 	fun requestLeadership(chapterRole: UUID) {
 		val now = OffsetDateTime.now()
 		dsl.insertInto(MEMBER_DB_LEADERSHIP_WRITE).set(MEMBER_DB_LEADERSHIP_WRITE.CHAPTER_ROLE_ID, chapterRole).set(MEMBER_DB_LEADERSHIP_WRITE.REQUESTED_AT, now)
@@ -46,7 +38,6 @@ class MemberDbWrites(private val dsl: DSLContext) {
 			.execute()
 	}
 
-	/** Every open lead and co-lead role, when national first turns project writes on (decision 171: the backfill). Returns how many. */
 	fun requestAllLeadership(): Int {
 		val roles = dsl.select(CHAPTER_ROLE.ID).from(CHAPTER_ROLE).where(CHAPTER_ROLE.ROLE.`in`("lead", "co_lead"), CHAPTER_ROLE.ENDS_AT.isNull)
 			.fetch(CHAPTER_ROLE.ID).filterNotNull()

@@ -14,12 +14,6 @@ import org.jooq.DSLContext
 import java.util.UUID
 import javax.sql.DataSource
 
-/**
- * Loads the sandbox fixture's people into [chapterId]: each with their status, chapter role and [email] (their H4I
- * address, which tools invite when they have no account yet), and each tool account matched by login, email or ID in
- * that tool (sandbox check and suite, stage 2 package 9, from the full portal). Returns name → person ID. With
- * [skipDisabledTools], accounts in tools whose adapter isn't enabled are left out; otherwise they're an error.
- */
 @Suppress("UNCHECKED_CAST")
 internal fun loadFixturePeople(dsl: DSLContext, fixture: Map<String, Any?>, tools: Map<Tool, ReadAdapter>, chapterId: UUID, skipDisabledTools: Boolean = false): Map<String, UUID> {
 	val accountsByTool = mutableMapOf<Tool, List<ToolAccount>>()
@@ -44,20 +38,12 @@ internal fun loadFixturePeople(dsl: DSLContext, fixture: Map<String, Any?>, tool
 	}
 }
 
-/**
- * Empties the portal tables of a LOCAL database for the sandbox check and suite. Puts back what the migrations seed
- * (the national resource template, which the truncate takes with `chapter`) and each syncing tool's settings row, in
- * dry run, as `ToolSettingsBootstrap` would (it's off in the one-shot profile).
- */
-/** More people than a sandbox fixture would ever hold. */
 internal const val MAX_SANDBOX_PEOPLE = 50
 
 internal fun resetSandboxDatabase(dsl: DSLContext, dataSource: DataSource, tools: ToolRegistry, confirmed: Boolean, flag: String) {
 	val url = dataSource.connection.use { it.metaData.url }
 	check("//localhost" in url || "//127.0.0.1" in url) { "refusing to reset a non-local database ($url)" }
 	check(confirmed) { "add --$flag=true: this empties the local portal database first" }
-	// A deployment's database reached through a tunnel on localhost passes the URL check (review R3): refuse one that holds
-	// what only a deployment would, people imported from the member database or more than a sandbox's handful.
 	val imported = dsl.fetchCount(PERSON, PERSON.SOURCE_ID.isNotNull)
 	val people = dsl.fetchCount(PERSON)
 	check(imported == 0 && people <= MAX_SANDBOX_PEOPLE) {
@@ -66,6 +52,6 @@ internal fun resetSandboxDatabase(dsl: DSLContext, dataSource: DataSource, tools
 	val national = dsl.selectFrom(RESOURCE_TEMPLATE).where(RESOURCE_TEMPLATE.CHAPTER_ID.isNull).fetch()
 	val tables = dsl.fetch("SELECT tablename FROM pg_tables WHERE schemaname = 'portal' AND tablename <> 'flyway_schema_history'").map { it.get(0, String::class.java) }
 	dsl.execute("TRUNCATE " + tables.joinToString { "portal.\"$it\"" } + " CASCADE")
-	national.forEach { it.changed(true); dsl.insertInto(RESOURCE_TEMPLATE).set(it).execute() } // a fetched record sets nothing until marked changed
+	national.forEach { it.changed(true); dsl.insertInto(RESOURCE_TEMPLATE).set(it).execute() }
 	tools.syncTools.forEach { dsl.insertInto(TOOL_SETTING).set(TOOL_SETTING.TOOL, it.key).execute() }
 }

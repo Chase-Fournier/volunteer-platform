@@ -41,29 +41,23 @@ import java.util.UUID
 
 data class AgreementTemplateView(
 	val id: UUID,
-	/** volunteer, code_of_conduct (signed during registration) or project (stage 2). */
 	val kind: String,
 	val name: String,
-	/** The template envelope's ID in Documenso. */
 	val documensoTemplateId: String,
 	val version: Int,
 	val active: Boolean,
 	val createdAt: OffsetDateTime,
-	/** How many agreements were made from it. */
 	val sent: Int,
 )
 
 data class AgreementTemplates(
 	val templates: List<AgreementTemplateView>,
-	/** Documenso is connected (read). */
 	val connected: Boolean,
-	/** Agreements actually go out (Documenso's write switch is on). */
 	val sending: Boolean,
 )
 
 data class AgreementTemplateInput(val kind: String, val name: String, val documensoTemplateId: String)
 
-/** Documenso's webhook, verified by the shared secret it sends in X-Documenso-Secret (PRD: webhooks verified). */
 data class DocumensoEnvelopeChanged(val envelopeId: String)
 
 @RestController
@@ -74,7 +68,6 @@ class DocumensoWebhookController(private val adapters: AdapterProperties, privat
 		val expected = adapters.documenso.webhookSecret
 		if (expected.isBlank()) return ResponseEntity.notFound().build()
 		if (secret == null || !MessageDigest.isEqual(secret.toByteArray(), expected.toByteArray())) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
-		// Only a hint: the envelope is re-read from Documenso, so the payload's contents are never trusted.
 		val envelope = body.path("payload").path("envelopeId").takeIf { it.isString }?.asString()
 		envelope?.let { refreshes.request(it) }
 		return ResponseEntity.accepted().build()
@@ -86,14 +79,12 @@ class EnvelopeRefreshes(private val events: org.springframework.context.Applicat
 	@Transactional
 	fun request(envelopeId: String) = events.publishEvent(DocumensoEnvelopeChanged(envelopeId))
 
-	/** Outside any transaction, like the other listeners that talk to a tool (second review H2). */
 	@ApplicationModuleListener(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
 	fun on(event: DocumensoEnvelopeChanged) {
 		agreements.refreshEnvelope(event.envelopeId)
 	}
 }
 
-/** National: which Documenso templates agreements are made from (one active per kind; a new one is the next version). */
 @RestController
 @RequestMapping("/api/national/agreement-templates")
 class AgreementTemplateController(
@@ -116,14 +107,12 @@ class AgreementTemplateController(
 		return AgreementTemplates(templates, documenso.ifAvailable != null, agreements.canSend())
 	}
 
-	/** Checks the template in Documenso (it must exist and have a signer), then makes it the active one for its kind. */
 	@PostMapping
 	@Transactional
 	fun add(@AuthenticationPrincipal user: OidcUser, @RequestBody input: AgreementTemplateInput): AgreementTemplates {
 		val viewer = national(user)
 		if (input.kind !in AgreementService.REGISTRATION_KINDS + "project") throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Kind is volunteer, code_of_conduct or project")
 		if (input.name.isBlank()) throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Give it a name people will recognize, e.g. “Volunteer agreement”")
-		// An ID, or a link to the template: Documenso's envelope IDs look like envelope_…
 		val id = Regex("envelope_[A-Za-z0-9]+").find(input.documensoTemplateId)?.value ?: input.documensoTemplateId.trim().trimEnd('/').substringAfterLast('/')
 		if (id.isEmpty()) throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Paste the template's ID or link from Documenso")
 		documenso.ifAvailable?.let { client ->
@@ -139,7 +128,6 @@ class AgreementTemplateController(
 		return list(user)
 	}
 
-	/** Stops making agreements of that kind (signed ones stay valid). */
 	@PostMapping("/{id}/deactivate")
 	@Transactional
 	fun deactivate(@AuthenticationPrincipal user: OidcUser, @PathVariable id: UUID): AgreementTemplates {
@@ -157,7 +145,6 @@ class AgreementTemplateController(
 	}
 }
 
-/** A signed agreement's PDF: national, the chapter's leads and co-leads, and the signer. Every download is audited. */
 @RestController
 @RequestMapping("/api/agreements")
 class AgreementPdfController(private val viewers: Viewers, private val dsl: DSLContext, private val agreements: AgreementService) {

@@ -43,9 +43,7 @@ class SchemaTests(@Autowired private val dsl: DSLContext) {
 	fun `tool names are well-formed (which tools exist is the app's tool registry, V15)`() {
 		val person = dsl.insertInto(PERSON).set(PERSON.FIRST_NAME, "A").set(PERSON.LAST_NAME, "B")
 			.returningResult(PERSON.ID).fetchSingle().value1()!!
-		// A plugin's tool needs no migration (checked first: the refused insert at the end aborts the transaction).
 		dsl.insertInto(TOOL_ACCOUNT).set(TOOL_ACCOUNT.PERSON_ID, person).set(TOOL_ACCOUNT.TOOL, "figma").set(TOOL_ACCOUNT.EXTERNAL_LOGIN, "x").execute()
-		// Asked without inserting: a refused insert would abort the test's transaction for the rest.
 		for (bad in listOf("LinkedIn", "linked in", "", "1password")) {
 			assertEquals(false, dsl.fetchValue("SELECT pg_input_is_valid(?, 'portal.tool_name')", bad), bad)
 		}
@@ -68,7 +66,6 @@ class SchemaTests(@Autowired private val dsl: DSLContext) {
 
 		dsl.insertInto(PROJECT_MEMBER).set(PROJECT_MEMBER.PROJECT_ID, project).set(PROJECT_MEMBER.PERSON_ID, person)
 			.set(PROJECT_MEMBER.PROJECT_ROLE_ID, role).execute()
-		// Asked without inserting: a refused insert would abort the test's transaction for the rest.
 		assertEquals(
 			false,
 			dsl.fetchValue("SELECT is_nullable = 'YES' FROM information_schema.columns WHERE table_schema = 'portal' AND table_name = 'project_member' AND column_name = 'project_role_id'"),
