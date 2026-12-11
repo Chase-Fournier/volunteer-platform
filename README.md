@@ -1,12 +1,15 @@
 # H4I Member Portal, stage 1
 
-The first stage of the Hack4Impact member portal, as its own app: **Members, Approvals, Claim and Join**.
+The Hack4Impact member portal's staged rollout, as its own app. Stage 1 is **Members, Approvals, Claim and Join**; stage 2 adds **Projects, the tool sync and project agreements**.
 
 - **Join:** a student opens their chapter's link (`/join/<chapter>`), proves their school email with a code, signs in with GitHub, fills in their details (major, degree and graduation term included) and the chapter's questions, and signs the registration document in Documenso. Leads can also upload a roster of accepted members, who get personal pre-filled links.
 - **Approvals:** chapter leads see each application with how it matches people already on record, and approve (as a new person or as the matched record) or decline with a reason.
 - **Claim:** national sends imported members a single-use link to confirm their record, in batches or one person at a time.
 - **Members:** each chapter's member list, a member's own page, and national's admin queue.
 - **The member database** as an integration: the portal pulls the national member database on a schedule and writes back what people confirm and leads decide (below).
+- **Projects** *(stage 2)*: chapter leads create projects (optionally linked to a past one in the member database), pick partners and roles, and manage each project's team and resources.
+- **Tool sync** *(stage 2)*: Slack, Google, GitHub and Vaultwarden follow the portal's projects and teams. Every tool starts in dry run; national takes each out of it on the National page.
+- **Project agreements** *(stage 2)*: someone joining a live project signs an agreement in Documenso, and the project's GitHub team and vault collection wait until they do.
 
 On approval or claim, the portal creates the member's `@hack4impact.org` Google account (or asks national to, as an admin-queue task), emails them, and queues their record for the member database.
 
@@ -19,7 +22,7 @@ This app has no UI: it's the backend the H4I portal's own frontend calls. Everyt
 - **Docs:** [docs/API.md](docs/API.md), every endpoint with its access rules, errors, side effects and flows; [docs/LOCAL-DEVELOPMENT.md](docs/LOCAL-DEVELOPMENT.md), running it next to the frontend.
 - **Reference:** `/scalar` on a running app shows the spec as a browsable page (springdoc with Scalar); the spec it loads needs sign-in. Steps: [docs/LOCAL-DEVELOPMENT.md, "The API reference"](docs/LOCAL-DEVELOPMENT.md#the-api-reference-scalar).
 - **Contract:** [openapi.json](openapi.json), checked against the live API by `OpenApiSpecTests` (regenerate with `./gradlew test --tests '*OpenApiSpecTests' -PupdateApiSpec`). Generate the frontend's client from it.
-- **The frontend must serve** `/apply` (also `?github=failed` and `?signed=<kind>`), `/claim/<token>`, `/join/<chapter>?invite=<token>`, `/projects/<chapter>/<slug>` and `/agreements/<id>` (stage 2), and `/` (also `?signin=denied`), at `PORTAL_FRONTEND_URL`: email links and redirects point there.
+- **The frontend must serve** `/apply` (also `?github=failed` and `?signed=<kind>`), `/claim/<token>`, `/join/<chapter>` (also `?invite=<token>`), `/projects/<chapter>/<slug>` and `/agreements/<id>` (stage 2), and `/` (also `?signin=denied`), at `PORTAL_FRONTEND_URL`: email links and redirects point there. What each one does: [docs/API.md §5](docs/API.md#5-pages-the-frontend-must-serve).
 - **Sign-in is cookies:** the Google session (`JSESSIONID`), the applicant session (`h4i_applicant`, path `/api/apply`) and the CSRF token (`XSRF-TOKEN`, sent back as `X-XSRF-TOKEN` on writes). They work when the frontend and this API share one site, e.g. the frontend's server proxies `/api`, `/oauth2`, `/login/oauth2` and `/logout` here. There's no CORS set up for calls from another origin.
 
 ## The member database
@@ -50,7 +53,7 @@ It uses the same local ports as the full portal (8080, Mailpit on 1026/8026, the
 
 ## Database
 
-`V1__stage1_schema.sql` (schema `portal`) is made from the full portal's V1–V17 with only the tables stage 1 uses; `V2` adds the member database integration (study fields, writes waiting, drift, its switches) and `V3` the registration document (Documenso). Later stages add their tables in new migrations. jOOQ classes are generated from it into `build/generated/jooq` by `./gradlew generateJooq`, which runs automatically before compiling.
+`V1__stage1_schema.sql` (schema `portal`) is made from the full portal's V1–V17 with only the tables stage 1 uses; `V2` adds the member database integration (study fields, writes waiting, drift, its switches) and `V3` the registration document (Documenso). Stage 2 adds `V4` (partners, project roles, projects, teams, resources, each tool's switches), `V5` (the sync engine's runs, records and changes, chapter resources, sync tasks), `V6` (linking a project to a past one in the member database), `V7` (the project agreement) and `V8` (project, team and leadership writes to the member database). Later stages add their tables in new migrations. jOOQ classes are generated from it into `build/generated/jooq` by `./gradlew generateJooq`, which runs automatically before compiling.
 
 ## Importing the national member database
 
@@ -82,12 +85,15 @@ Chapter leads and national admins are entered in the portal (the member DB can't
 | --- | --- |
 | `PORTAL_BASE_URL` | Where this API lives (OAuth callbacks, the Documenso webhook) |
 | `PORTAL_FRONTEND_URL` | The frontend that uses this API: links in emails and the redirects after sign-in, sign-out, GitHub and Documenso go there (defaults to `PORTAL_BASE_URL`) |
-| `PORTAL_JOIN_BASE_URL` | Where the chapter join links live |
+| `PORTAL_JOIN_BASE_URL` | Where the chapter join links live (default `https://join.hack4impact.org`; that host must serve the frontend's `/join/<chapter>` page) |
+| `PORTAL_AUTH_ALLOWED_DOMAIN` | The only Google domain that can sign in (default `hack4impact.org`) |
 | `PORTAL_GOOGLE_CLIENT_ID`, `PORTAL_GOOGLE_CLIENT_SECRET` | Google sign-in for leads, national and members |
 | `PORTAL_GITHUBOAUTH_CLIENTID`, `PORTAL_GITHUBOAUTH_CLIENTSECRET` | GitHub sign-in for applicants |
 | `PORTAL_ADAPTERS_GOOGLE_*` | Creating members' Google accounts (`ENABLED`, `CREATEACCOUNTS`, `ADMINSUBJECT`, `SERVICEACCOUNTKEY`, `USERSCOPE`). *Stage 2:* `ENABLED` also reads Google groups for the sync, so domain-wide delegation must allow the read scopes (admin.directory.user.readonly, admin.directory.group.readonly, admin.directory.group.member.readonly) before deploying, and `WRITE` changes groups (admin.directory.group); `CUSTOMER`, `ORGUNITPATH` and `GROUPSCOPE` (a regex: only matching groups, a sandbox setting) limit what's read. Preflight checks the scopes |
 | `SERVER_TOMCAT_REMOTEIP_INTERNALPROXIES` | The proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed (a regex on the caller's IP). The rate limits count by that address. Unset, it's Tomcat's list of every private and loopback range, so anyone who can reach the port from a private network could choose their own address. In a deployment, either set it to the proxy's address only (`127\.0\.0\.1` when `cloudflared` runs on the same host) or make sure only the proxy can reach the port |
-| `PORTAL_MAIL_MODE` | `gmail` (production, as noreply@), `smtp` (Mailpit), `log` |
+| `PORTAL_MAIL_MODE` | `gmail` (production), `smtp` (Mailpit), `log` (the default) |
+| `PORTAL_MAIL_FROM` | The sender address (default `noreply@hack4impact.org`) |
+| `PORTAL_VERSION` | The version `GET /api/status` reports; CI's image sets it to the commit SHA (default `dev`) |
 | `MEMBER_DB_URL`, `MEMBER_DB_USERNAME`, `MEMBER_DB_PASSWORD` | The member database (the `portal_sync` login in production) |
 | `PORTAL_MEMBERDB_PULL`, `PORTAL_MEMBERDB_WRITE` | Pull on a schedule; the write switch (writes also need national to leave dry run) |
 | `PORTAL_MEMBERDB_CONNECTTIMEOUT` | How long a write or pull waits for a member-database connection before counting it unreachable (default `10s`). Unreachable isn't a failed try: the write waits and goes out when the database is back |
